@@ -19,6 +19,7 @@ import { parseApiError } from '../../utils/errorHandler';
 import { DataTable, Column } from '../../components/common/DataTable';
 import { StatCard } from '../../components/common/StatCard';
 import { Badge } from '../../components/common/Badge';
+import { DiagnosticPaymentBadge, PaymentSummary } from '../../components/common/DiagnosticPaymentBadge';
 import { Modal } from '../../components/common/Modal';
 import { Select } from '../../components/common/Select';
 import { Input } from '../../components/common/Input';
@@ -43,6 +44,8 @@ interface RadiologyRecord {
   priority: string;
   status: string;
   is_released: boolean;
+  encounter_type?: string;
+  payment_summary?: PaymentSummary | null;
   scheduled_date?: string;
   scheduled_time?: string;
   suite_room?: string;
@@ -253,6 +256,16 @@ export const RadiologyPage: React.FC = () => {
       key: 'clinical_indication',
       header: 'Clinical Indication',
       render: (r) => <span className="text-slate-600 text-xs line-clamp-2">{r.clinical_indication}</span>,
+    },
+    {
+      key: 'payment',
+      header: 'Payment',
+      render: (r) => (
+        <DiagnosticPaymentBadge
+          paymentSummary={r.payment_summary}
+          encounterType={r.encounter_type}
+        />
+      ),
     },
     {
       key: 'status',

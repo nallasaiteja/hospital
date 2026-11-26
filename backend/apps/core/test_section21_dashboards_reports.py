@@ -394,3 +394,76 @@ class Section21DashboardsReportsTestCase(TestCase):
         self.assertEqual(res_exp.status_code, 200)
         self.assertEqual(res_exp['Content-Type'], 'text/csv; charset=utf-8')
         self.assertIn('attachment', res_exp['Content-Disposition'])
+
+    def test_10_opd_census_and_revenue_analytics(self):
+        """
+        Verify OPD Performance & Consultation Revenue Report calculations:
+        Total Consultations, Completion Rate, Billed Revenue, Collected Revenue, Outstanding Balance,
+        and Doctor-wise breakdown.
+        """
+        # Create a test OPD appointment with a valid paid invoice
+        today = date.today()
+        appt = Appointment.objects.create(
+            appointment_number=f"APT-OPD-TEST-{uuid.uuid4().hex[:6]}",
+            appointment_type=AppointmentType.WALK_IN,
+            patient=self.patient,
+            doctor=self.doc_staff,
+            department=self.dept,
+            branch=self.branch,
+            appointment_date=today,
+            time_slot="10:00 - 10:15",
+            status=AppointmentStatus.COMPLETED,
+        )
+
+        inv = Invoice.objects.create(
+            invoice_number=f"INV-OPD-TEST-{uuid.uuid4().hex[:6]}",
+            patient=self.patient,
+            branch=self.branch,
+            encounter_type='OPD',
+            appointment=appt,
+            invoice_date=today,
+            total_amount=Decimal('800.00'),
+            paid_amount=Decimal('800.00'),
+            balance_amount=Decimal('0.00'),
+            status=InvoiceStatus.PAID,
+        )
+        appt.invoice = inv
+        appt.save(update_fields=['invoice'])
+
+        # Query service
+        data = DashboardReportingService.get_opd_census_analytics(
+            branch_id=str(self.branch.id),
+            from_date=str(today),
+            to_date=str(today),
+        )
+
+        self.assertIn('summary', data)
+        self.assertIn('doctor_breakdown', data)
+        self.assertGreaterEqual(data['summary']['total_consultations'], 1)
+        self.assertGreaterEqual(data['summary']['completed_consultations'], 1)
+        self.assertGreaterEqual(data['summary']['billed_revenue'], 800.0)
+        self.assertGreaterEqual(data['summary']['collected_revenue'], 800.0)
+
+        # Check doctor breakdown
+        doc_names = [d['doctor_name'] for d in data['doctor_breakdown']]
+        self.assertTrue(any('Sharma' in name or 'Test' in name for name in doc_names))
+
+    def test_11_opd_census_rbac_and_branch_scoping(self):
+        """
+        Verify strict role-based access control and branch scoping for OPD Census endpoint.
+        """
+        # 1. Unauthenticated -> 401 or 403
+        res_unauth = self.client.get('/api/v1/dashboards-reports/opd-census/')
+        self.assertIn(res_unauth.status_code, [401, 403])
+
+        # 2. Patient -> 403 Forbidden
+        self.client.force_authenticate(user=self.pat_user)
+        res_pat = self.client.get('/api/v1/dashboards-reports/opd-census/')
+        self.assertEqual(res_pat.status_code, 403)
+
+        # 3. Super Admin -> 200 OK
+        self.client.force_authenticate(user=self.admin_user)
+        res_admin = self.client.get('/api/v1/dashboards-reports/opd-census/')
+        self.assertEqual(res_admin.status_code, 200)
+        self.assertIn('summary', res_admin.data)
+        self.assertIn('doctor_breakdown', res_admin.data)

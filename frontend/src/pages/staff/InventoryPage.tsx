@@ -745,111 +745,327 @@ export const InventoryPage: React.FC = () => {
 
       {/* 3. Quotations & Comparative Statements */}
       {activeTab === 'quotations' && (
-        <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-6">
-          <div className="flex justify-between items-center">
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Scale className="w-4 h-4 text-purple-400" />
-                Comparative Bid Evaluation & Supplier Quotations
-              </h3>
-              <p className="text-xs text-slate-400">
-                Multi-supplier quotations evaluated side-by-side with mandatory justification for non-lowest awards.
-              </p>
+        <div className="space-y-6">
+          {/* Header & Primary Action */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-purple-500/15 border border-purple-500/30 flex items-center justify-center">
+                    <Scale className="w-4 h-4 text-purple-400" />
+                  </div>
+                  Comparative Bid Evaluation &amp; Supplier Quotations
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Real-time side-by-side vendor bid comparison. Lowest price (L1) and fastest delivery bids are automatically highlighted for audit-compliant selection.
+                </p>
+              </div>
+              {!isReadOnlyRole && (
+                <button
+                  onClick={() => setShowQuoteModal(true)}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-purple-500 to-indigo-600 text-white font-bold text-xs hover:from-purple-400 hover:to-indigo-500 shadow-lg shadow-purple-500/20 transition flex items-center gap-1.5 shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  Record Vendor Quote
+                </button>
+              )}
             </div>
-            {!isReadOnlyRole && (
-              <button
-                onClick={() => setShowQuoteModal(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-purple-500 text-white font-bold text-xs hover:bg-purple-400"
-              >
-                + Record Vendor Quote
-              </button>
-            )}
+
+            {/* Quick Summary Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5 pt-5 border-t border-slate-800/80">
+              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block">Total Quotes Recorded</span>
+                  <span className="text-xl font-bold text-white font-mono">{quotations.length}</span>
+                </div>
+                <FileText className="w-5 h-5 text-purple-400 opacity-80" />
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block">Under Bid Evaluation</span>
+                  <span className="text-xl font-bold text-amber-400 font-mono">
+                    {comparativeStatements.filter((c) => c.approval_status !== 'APPROVED').length}
+                  </span>
+                </div>
+                <Clock className="w-5 h-5 text-amber-400 opacity-80" />
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block">Awarded Statements</span>
+                  <span className="text-xl font-bold text-emerald-400 font-mono">
+                    {comparativeStatements.filter((c) => c.approval_status === 'APPROVED').length}
+                  </span>
+                </div>
+                <CheckCircle className="w-5 h-5 text-emerald-400 opacity-80" />
+              </div>
+            </div>
           </div>
 
           {/* Comparative Statements List */}
           <div className="space-y-4">
-            <h4 className="text-xs font-mono uppercase text-slate-400 tracking-wider">Active Comparative Statements:</h4>
-            {comparativeStatements.map((cs) => (
-              <div key={cs.id} className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-purple-400 font-bold text-sm">{cs.statement_number}</span>
-                    <span className="text-xs text-slate-400">for Requisition</span>
-                    <span className="font-mono text-cyan-400 font-bold text-xs">{cs.requisition_number}</span>
-                    <span className="text-xs text-slate-300">({cs.procurement_category})</span>
-                  </div>
-                  <Badge variant={cs.approval_status === 'APPROVED' ? 'success' : 'warning'}>
-                    {cs.approval_status}
-                  </Badge>
-                </div>
+            <div className="flex items-center justify-between px-1">
+              <h4 className="text-xs font-mono uppercase text-slate-400 tracking-wider font-bold">
+                Side-by-Side Comparative Bid Statements ({comparativeStatements.length})
+              </h4>
+            </div>
 
-                {/* Side-by-side quotes table */}
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="text-slate-400 font-mono bg-slate-900/40">
-                      <tr>
-                        <th className="p-2">Supplier</th>
-                        <th className="p-2">Quote #</th>
-                        <th className="p-2">Lead Time</th>
-                        <th className="p-2">Payment Terms</th>
-                        <th className="p-2">Total Quoted Amount</th>
-                        <th className="p-2">Status</th>
-                        {!isReadOnlyRole && <th className="p-2 text-right">Award Decision</th>}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/60 font-mono">
-                      {cs.quotations?.map((q: any) => (
-                        <tr key={q.id} className="hover:bg-slate-800/30">
-                          <td className="p-2 font-semibold text-white">{q.supplier_name}</td>
-                          <td className="p-2 text-cyan-400">{q.quotation_number}</td>
-                          <td className="p-2 text-slate-300">{q.delivery_lead_time_days} days</td>
-                          <td className="p-2 text-slate-300">{q.payment_terms}</td>
-                          <td className="p-2 text-emerald-400 font-bold">₹{q.total_amount}</td>
-                          <td className="p-2">
-                            <Badge variant={q.status === 'ACCEPTED' ? 'success' : q.status === 'REJECTED' ? 'danger' : 'info'}>
-                              {q.status}
-                            </Badge>
-                          </td>
-                          {!isReadOnlyRole && (
-                            <td className="p-2 text-right">
-                              {cs.approval_status !== 'APPROVED' && q.status !== 'ACCEPTED' && (
-                                <button
-                                  onClick={() => {
-                                    setAwardCSId(cs.id);
-                                    setAwardQuoteId(q.id);
-                                    setShowAwardModal(true);
-                                  }}
-                                  className="px-2.5 py-1 text-xs rounded bg-purple-500 text-white font-bold hover:bg-purple-400"
-                                >
-                                  Select & Award
-                                </button>
-                              )}
-                            </td>
-                          )}
+            {comparativeStatements.map((cs) => {
+              const quotesList: any[] = cs.quotations || [];
+              const amounts = quotesList.map((q) => parseFloat(q.total_amount || '0')).filter((v) => v > 0);
+              const minAmount = amounts.length > 0 ? Math.min(...amounts) : 0;
+              const maxAmount = amounts.length > 0 ? Math.max(...amounts) : 0;
+              const potentialSavings = maxAmount > minAmount ? maxAmount - minAmount : 0;
+              const leadTimes = quotesList.map((q) => Number(q.delivery_lead_time_days || 999));
+              const minLeadTime = leadTimes.length > 0 ? Math.min(...leadTimes) : 999;
+
+              return (
+                <div key={cs.id} className="rounded-2xl bg-slate-900/90 border border-slate-800 shadow-xl overflow-hidden">
+                  {/* Card Header */}
+                  <div className="p-4 sm:p-5 bg-slate-950/60 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-purple-500/15 text-purple-300 border border-purple-500/30 font-mono font-bold text-xs">
+                          {cs.statement_number}
+                        </span>
+                        <span className="text-xs text-slate-400">Requisition:</span>
+                        <span className="font-mono text-cyan-400 font-bold text-xs">{cs.requisition_number}</span>
+                        <Badge variant="info">{cs.procurement_category}</Badge>
+                        {cs.requesting_location && (
+                          <span className="text-xs text-slate-300 font-medium">
+                            • {cs.requesting_location}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      {quotesList.length >= 2 && potentialSavings > 0 && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold font-mono">
+                          <TrendingUp className="w-3.5 h-3.5" />
+                          Potential Savings: ₹{potentialSavings.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </span>
+                      )}
+                      <Badge variant={cs.approval_status === 'APPROVED' ? 'success' : 'warning'}>
+                        {cs.approval_status === 'APPROVED' ? 'AWARDED' : 'UNDER EVALUATION'}
+                      </Badge>
+                    </div>
+                  </div>
+
+                  {/* Single Quote Notice */}
+                  {quotesList.length === 1 && cs.approval_status !== 'APPROVED' && (
+                    <div className="mx-4 mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span>
+                          <strong>Single Quote Recorded:</strong> Hospital audit policy recommends comparing at least <strong>2–3 competing vendor quotes</strong> before awarding.
+                        </span>
+                      </div>
+                      {!isReadOnlyRole && (
+                        <button
+                          onClick={() => {
+                            setQuoteReqId(cs.requisition);
+                            setShowQuoteModal(true);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-bold text-[11px] hover:bg-amber-400 transition shrink-0"
+                        >
+                          + Add Competing Quote
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Side-by-side quotes table */}
+                  <div className="p-4 sm:p-5 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="text-slate-400 font-mono bg-slate-950/80 border-b border-slate-800">
+                        <tr>
+                          <th className="p-3">Supplier &amp; Rank</th>
+                          <th className="p-3">Quote # &amp; Items Quoted</th>
+                          <th className="p-3">Delivery Lead</th>
+                          <th className="p-3">Payment Terms</th>
+                          <th className="p-3">Total Quoted Amount</th>
+                          <th className="p-3">Price Variance</th>
+                          <th className="p-3">Status</th>
+                          {!isReadOnlyRole && <th className="p-3 text-right">Award Decision</th>}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {quotesList.map((q: any) => {
+                          const qAmt = parseFloat(q.total_amount || '0');
+                          const isL1 = minAmount > 0 && qAmt === minAmount && quotesList.length > 1;
+                          const isFastest = Number(q.delivery_lead_time_days) === minLeadTime && quotesList.length > 1;
+                          const diffPct = minAmount > 0 && qAmt > minAmount ? (((qAmt - minAmount) / minAmount) * 100).toFixed(1) : null;
 
-                {cs.selected_quotation_number && (
-                  <div className="p-2.5 bg-emerald-950/30 border border-emerald-600/30 rounded-xl text-xs flex items-center justify-between">
-                    <div>
-                      <strong className="text-emerald-400">Awarded to:</strong> {cs.selected_supplier_name} (Quote {cs.selected_quotation_number})
-                    </div>
-                    <div className="text-slate-400 text-[11px]">
-                      Justification: <em>{cs.selection_justification}</em>
-                    </div>
+                          return (
+                            <tr
+                              key={q.id}
+                              className={`transition ${
+                                q.status === 'ACCEPTED'
+                                  ? 'bg-emerald-950/30'
+                                  : isL1
+                                  ? 'bg-emerald-950/15 hover:bg-emerald-950/25'
+                                  : 'hover:bg-slate-800/30'
+                              }`}
+                            >
+                              <td className="p-3">
+                                <div className="font-bold text-white text-sm">{q.supplier_name}</div>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                  {isL1 && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold uppercase tracking-wider">
+                                      <Award className="w-3 h-3" /> L1 Best Price
+                                    </span>
+                                  )}
+                                  {isFastest && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold uppercase tracking-wider">
+                                      Fastest Delivery
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="p-3">
+                                <span className="font-mono text-cyan-400 font-bold block">{q.quotation_number}</span>
+                                {q.items && q.items.length > 0 && (
+                                  <div className="text-[11px] text-slate-400 mt-0.5 space-y-0.5">
+                                    {q.items.map((it: any, idx: number) => (
+                                      <div key={idx}>
+                                        {it.item_name} ({it.quantity} × ₹{it.unit_price})
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="p-3 font-mono text-slate-200 font-semibold">
+                                {q.delivery_lead_time_days} days
+                              </td>
+                              <td className="p-3 text-slate-300">{q.payment_terms}</td>
+                              <td className="p-3 font-mono font-bold text-sm">
+                                <span className={isL1 || q.status === 'ACCEPTED' ? 'text-emerald-400' : 'text-white'}>
+                                  ₹{Number(q.total_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                </span>
+                              </td>
+                              <td className="p-3 font-mono">
+                                {quotesList.length <= 1 ? (
+                                  <span className="text-slate-500 text-[11px]">Baseline</span>
+                                ) : isL1 ? (
+                                  <span className="text-emerald-400 font-bold text-[11px]">Lowest (L1)</span>
+                                ) : diffPct ? (
+                                  <span className="text-amber-400 text-[11px] font-semibold">+{diffPct}% higher</span>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                              <td className="p-3">
+                                <Badge variant={q.status === 'ACCEPTED' ? 'success' : q.status === 'REJECTED' ? 'danger' : 'info'}>
+                                  {q.status}
+                                </Badge>
+                              </td>
+                              {!isReadOnlyRole && (
+                                <td className="p-3 text-right">
+                                  {cs.approval_status !== 'APPROVED' && q.status !== 'ACCEPTED' ? (
+                                    <button
+                                      onClick={() => {
+                                        setAwardCSId(cs.id);
+                                        setAwardQuoteId(q.id);
+                                        setShowAwardModal(true);
+                                      }}
+                                      className={`px-3 py-1.5 text-xs rounded-xl font-bold transition shadow-sm ${
+                                        isL1
+                                          ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                                          : 'bg-purple-500 text-white hover:bg-purple-400'
+                                      }`}
+                                    >
+                                      Select &amp; Award
+                                    </button>
+                                  ) : q.status === 'ACCEPTED' ? (
+                                    <span className="inline-flex items-center gap-1 text-emerald-400 font-bold text-xs">
+                                      <CheckCircle className="w-4 h-4" /> Winner
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-500 text-[11px]">Closed</span>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
-                )}
-              </div>
-            ))}
+
+                  {cs.selected_quotation_number && (
+                    <div className="mx-4 mb-4 p-3.5 bg-emerald-950/40 border border-emerald-500/30 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span className="text-slate-200">
+                          <strong className="text-emerald-400">Awarded Winner:</strong> {cs.selected_supplier_name} (Quote <span className="font-mono">{cs.selected_quotation_number}</span>)
+                        </span>
+                      </div>
+                      <div className="text-slate-300 text-[11px]">
+                        Justification: <em className="text-white">{cs.selection_justification}</em>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
             {comparativeStatements.length === 0 && (
-              <div className="p-8 text-center text-slate-500 text-xs">
-                No comparative bid statements compiled yet.
+              <div className="p-8 text-center text-slate-400 text-xs bg-slate-900/60 border border-slate-800 rounded-2xl">
+                No comparative bid statements compiled yet. Click <strong>+ Record Vendor Quote</strong> to begin.
               </div>
             )}
           </div>
+
+          {/* All Individual Quotations Master Table */}
+          {quotations.length > 0 && (
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-cyan-400" />
+                    All Recorded Vendor Quotations ({quotations.length})
+                  </h4>
+                  <p className="text-xs text-slate-400">Complete master log of every supplier quote received.</p>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-300">
+                  <thead className="bg-slate-950/80 text-slate-400 border-b border-slate-800 font-mono">
+                    <tr>
+                      <th className="p-3">Quote #</th>
+                      <th className="p-3">Requisition #</th>
+                      <th className="p-3">Supplier</th>
+                      <th className="p-3">Quoted Amount</th>
+                      <th className="p-3">Lead Time</th>
+                      <th className="p-3">Payment Terms</th>
+                      <th className="p-3">Valid Until</th>
+                      <th className="p-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {quotations.map((q) => (
+                      <tr key={q.id} className="hover:bg-slate-800/40">
+                        <td className="p-3 font-mono text-cyan-400 font-bold">{q.quotation_number}</td>
+                        <td className="p-3 font-mono text-purple-300">{q.requisition_number}</td>
+                        <td className="p-3 font-semibold text-white">{q.supplier_name}</td>
+                        <td className="p-3 font-mono text-emerald-400 font-bold">
+                          ₹{Number(q.total_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </td>
+                        <td className="p-3 font-mono">{q.delivery_lead_time_days} days</td>
+                        <td className="p-3">{q.payment_terms}</td>
+                        <td className="p-3 font-mono text-slate-400">{q.valid_until}</td>
+                        <td className="p-3">
+                          <Badge variant={q.status === 'ACCEPTED' ? 'success' : q.status === 'REJECTED' ? 'danger' : 'info'}>
+                            {q.status}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

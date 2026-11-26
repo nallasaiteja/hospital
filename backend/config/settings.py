@@ -41,12 +41,14 @@ INSTALLED_APPS = [
 
     # HMS Core & Modular Monolith Apps
     'apps.core.apps.CoreConfig',
+    'apps.saas_platform.apps.SaasPlatformConfig',
     'apps.authentication.apps.AuthenticationConfig',
     'apps.clinical.apps.ClinicalConfig',
     'apps.pharmacy_inventory.apps.PharmacyInventoryConfig',
     'apps.billing_finance.apps.BillingFinanceConfig',
     'apps.operations_hr.apps.OperationsHrConfig',
     'apps.voice_translation.apps.VoiceTranslationConfig',
+    'apps.abdm.apps.AbdmConfig',
 ]
 
 MIDDLEWARE = [
@@ -57,6 +59,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'apps.core.tenant_middleware.TenantContextMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -152,6 +155,7 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
+        'apps.authentication.permissions.TenantIsolationPermission',
         'apps.authentication.permissions.StrictBranchManagerReadOnlyPermission',
     ],
     'DEFAULT_THROTTLE_CLASSES': [
@@ -222,6 +226,7 @@ CORS_ALLOW_HEADERS = [
     'user-agent',
     'x-csrftoken',
     'x-requested-with',
+    'x-hospital-id',
 ]
 
 # Supabase Settings

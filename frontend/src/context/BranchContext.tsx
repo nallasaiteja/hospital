@@ -13,7 +13,7 @@ interface BranchContextType {
 const BranchContext = createContext<BranchContextType | undefined>(undefined);
 
 export const BranchProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { staffProfile, role } = useAuth();
+  const { staffProfile, role, activeHospital } = useAuth();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [currentBranch, setCurrentBranch] = useState<Branch | null>(null);
   const [loading, setLoading] = useState(true);
@@ -60,7 +60,7 @@ export const BranchProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setCurrentBranch(defaultBranch);
       })
       .finally(() => setLoading(false));
-  }, [staffProfile]);
+  }, [staffProfile, activeHospital?.id]);
 
   const switchBranch = (branchId: string) => {
     // Only ORG-scoped roles (SUPER_ADMIN, HOSPITAL_ADMIN, INVESTMENT_MANAGER) can switch across branches

@@ -1,6 +1,11 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { supabase } from '../services/supabase';
-import { authService, CurrentUserResponse } from '../services/api';
+import {
+  authService,
+  CurrentUserResponse,
+  HospitalMembershipSummary,
+  ActiveHospitalSummary,
+} from '../services/api';
 import { UserProfile, StaffProfile, PatientProfile, UserRole } from '../types';
 
 import i18n from '../i18n/i18n';
@@ -11,10 +16,15 @@ interface AuthContextType {
   staffProfile: StaffProfile | null;
   patientProfile: PatientProfile | null;
   role: UserRole | null;
+  isPlatformSuperAdmin: boolean;
+  memberships: HospitalMembershipSummary[];
+  activeHospital: ActiveHospitalSummary | null;
+  requiresHospitalSelection: boolean;
   permissions: string[];
   loading: boolean;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<CurrentUserResponse | null>;
+  switchHospital: (hospitalId: string) => Promise<boolean>;
   updateUserLanguage: (newLang: string) => Promise<void>;
   updateDutyStatus: (onDuty?: boolean) => Promise<boolean>;
 }
@@ -27,6 +37,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [staffProfile, setStaffProfile] = useState<StaffProfile | null>(null);
   const [patientProfile, setPatientProfile] = useState<PatientProfile | null>(null);
   const [role, setRole] = useState<UserRole | null>(null);
+  const [isPlatformSuperAdmin, setIsPlatformSuperAdmin] = useState<boolean>(false);
+  const [memberships, setMemberships] = useState<HospitalMembershipSummary[]>([]);
+  const [activeHospital, setActiveHospital] = useState<ActiveHospitalSummary | null>(null);
+  const [requiresHospitalSelection, setRequiresHospitalSelection] = useState<boolean>(false);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -36,9 +50,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data.is_initialized && data.user) {
         setUserProfile(data.user);
         setRole(data.role as UserRole);
+        setIsPlatformSuperAdmin(Boolean(data.is_platform_super_admin));
+        setMemberships(data.memberships || []);
+        setActiveHospital(data.active_hospital || null);
+        setRequiresHospitalSelection(Boolean(data.requires_hospital_selection));
         setPermissions(data.permissions || []);
         setStaffProfile(data.staff_profile || null);
         setPatientProfile(data.patient_profile || null);
+
+        if (data.active_hospital?.id && !data.requires_hospital_selection) {
+          try {
+            localStorage.setItem('hms_active_hospital_id', data.active_hospital.id);
+          } catch {}
+        }
 
         // Restore individual user's saved language preference if none chosen yet in session
         const sessionLang = localStorage.getItem('hms_language_preference');
@@ -108,12 +132,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     await supabase.auth.signOut();
+    try {
+      localStorage.removeItem('hms_active_hospital_id');
+    } catch {}
     setUser(null);
     setUserProfile(null);
     setStaffProfile(null);
     setPatientProfile(null);
     setRole(null);
+    setIsPlatformSuperAdmin(false);
+    setMemberships([]);
+    setActiveHospital(null);
+    setRequiresHospitalSelection(false);
     setPermissions([]);
+  };
+
+  const switchHospital = async (hospitalId: string): Promise<boolean> => {
+    try {
+      await authService.switchHospital(hospitalId);
+      localStorage.setItem('hms_active_hospital_id', hospitalId);
+      await fetchProfile();
+      window.dispatchEvent(new CustomEvent('hms_hospital_switched', { detail: { hospitalId } }));
+      return true;
+    } catch (err) {
+      console.error('Failed to switch hospital:', err);
+      return false;
+    }
   };
 
   const refreshProfile = async () => {
@@ -143,10 +187,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         staffProfile,
         patientProfile,
         role,
+        isPlatformSuperAdmin,
+        memberships,
+        activeHospital,
+        requiresHospitalSelection,
         permissions,
         loading,
         logout,
         refreshProfile,
+        switchHospital,
         updateUserLanguage,
         updateDutyStatus,
       }}

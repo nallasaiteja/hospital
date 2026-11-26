@@ -37,6 +37,7 @@ class HospitalService(BaseUUIDModel):
     """
     Centralized Hospital Service Catalogue with standard rates, departments, and active statuses.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     service_code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=150)
     category = models.CharField(max_length=35, choices=ServiceCategory.choices, default=ServiceCategory.GENERAL_SERVICE)
@@ -64,6 +65,7 @@ class PriceChangeHistory(BaseUUIDModel):
     """
     Immutable audit history for every hospital tariff and service price modification.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     service = models.ForeignKey(HospitalService, on_delete=models.CASCADE, related_name='price_history')
     previous_price = models.DecimalField(max_digits=12, decimal_places=2)
     new_price = models.DecimalField(max_digits=12, decimal_places=2)
@@ -88,6 +90,7 @@ class BranchTariffOverride(BaseUUIDModel):
     Optional branch-specific pricing override explicitly authorized by Hospital Admin.
     By default, central pricing (HospitalService.standard_price) applies to every branch.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     service = models.ForeignKey(HospitalService, on_delete=models.CASCADE, related_name='branch_overrides')
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name='tariff_overrides')
     override_price = models.DecimalField(max_digits=12, decimal_places=2)
@@ -116,6 +119,7 @@ class TariffPlan(BaseUUIDModel):
     """
     Price Lists and Tariffs for multi-tier pricing (Standard, Insurance, Patient-Specific).
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=150)
     tariff_type = models.CharField(max_length=30, choices=TariffType.choices, default=TariffType.STANDARD)
@@ -138,6 +142,7 @@ class TariffRate(BaseUUIDModel):
     """
     Service-specific price override for a given tariff plan.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     tariff_plan = models.ForeignKey(TariffPlan, on_delete=models.CASCADE, related_name='rates')
     service = models.ForeignKey(HospitalService, on_delete=models.CASCADE, related_name='tariff_rates')
     rate = models.DecimalField(max_digits=12, decimal_places=2)
@@ -156,6 +161,7 @@ class HospitalPackage(BaseUUIDModel):
     """
     Configurable Hospital Care Bundles (e.g., Normal Delivery, Knee Replacement, Executive Health Checkup).
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     package_code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
@@ -176,6 +182,7 @@ class PackageComponent(BaseUUIDModel):
     """
     Included service item and allowable quantity under a hospital package bundle.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     package = models.ForeignKey(HospitalPackage, on_delete=models.CASCADE, related_name='components')
     service = models.ForeignKey(HospitalService, on_delete=models.CASCADE, related_name='package_memberships')
     quantity_included = models.PositiveIntegerField(default=1)
@@ -200,6 +207,7 @@ class PatientPackageSubscription(BaseUUIDModel):
     """
     Patient assignment of a care bundle for an encounter or admission.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     subscription_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='package_subscriptions')
     package = models.ForeignKey(HospitalPackage, on_delete=models.PROTECT, related_name='patient_subscriptions')
@@ -223,6 +231,7 @@ class PackageUsageLog(BaseUUIDModel):
     """
     Tracks consumption of included services under an assigned package.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     subscription = models.ForeignKey(PatientPackageSubscription, on_delete=models.CASCADE, related_name='usage_logs')
     service = models.ForeignKey(HospitalService, on_delete=models.PROTECT, related_name='package_usages')
     quantity_consumed = models.PositiveIntegerField(default=1)
@@ -248,6 +257,7 @@ class Invoice(BaseUUIDModel):
     """
     Patient Invoices aggregating consultations, bed charges, pharmacy, lab tests, and procedures.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     invoice_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='invoices')
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='invoices')
@@ -314,6 +324,7 @@ class ChargeItemType(models.TextChoices):
 
 
 class InvoiceItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='items')
     service = models.ForeignKey(HospitalService, on_delete=models.SET_NULL, null=True, blank=True, related_name='invoice_items')
     item_type = models.CharField(max_length=30, choices=ChargeItemType.choices)
@@ -365,6 +376,7 @@ class DiscountRequest(BaseUUIDModel):
     """
     Formal discount authorization requests with financial approval limits and separation of duties.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     request_number = models.CharField(max_length=50, unique=True, db_index=True)
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='discount_requests')
     discount_type = models.CharField(max_length=20, choices=DiscountType.choices, default=DiscountType.FIXED_AMOUNT)
@@ -408,6 +420,7 @@ class PatientDeposit(BaseUUIDModel):
     """
     Inpatient advance deposits and procedure security balances.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     receipt_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='deposits')
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='patient_deposits')
@@ -432,6 +445,7 @@ class DepositAllocation(BaseUUIDModel):
     """
     Ledger record of a patient deposit utilized against an outstanding bill.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     deposit = models.ForeignKey(PatientDeposit, on_delete=models.PROTECT, related_name='allocations')
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='deposit_allocations')
     allocated_amount = models.DecimalField(max_digits=12, decimal_places=2)
@@ -450,6 +464,7 @@ class Payment(BaseUUIDModel):
     """
     Cashier Receipts and Patient Payment Settlements.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     payment_number = models.CharField(max_length=50, unique=True, db_index=True)
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='payments')
@@ -472,6 +487,7 @@ class PaymentReceipt(BaseUUIDModel):
     """
     Official hospital payment receipt issued to the patient upon successful settlement.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     receipt_number = models.CharField(max_length=50, unique=True, db_index=True)
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='issued_receipts')
     payment = models.OneToOneField(Payment, on_delete=models.PROTECT, related_name='receipt')
@@ -500,6 +516,7 @@ class PatientCreditNote(BaseUUIDModel):
     """
     Patient credit notes for billing reversals, billing corrections, and service cancellations.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     credit_note_number = models.CharField(max_length=50, unique=True, db_index=True)
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='patient_credit_notes')
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='patient_credit_notes')
@@ -527,6 +544,7 @@ class PatientRefund(BaseUUIDModel):
     """
     Patient refunds against excess deposits, approved credit notes, or overpayments.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     refund_number = models.CharField(max_length=50, unique=True, db_index=True)
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, null=True, blank=True, related_name='patient_refunds')
     credit_note = models.ForeignKey(PatientCreditNote, on_delete=models.SET_NULL, null=True, blank=True, related_name='refunds')
@@ -559,6 +577,7 @@ class CashierShift(BaseUUIDModel):
     """
     Cashier shift opening, method-wise collection totals, physical cash counting, and variance reconciliation.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     shift_number = models.CharField(max_length=50, unique=True, db_index=True)
     cashier = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='cashier_shifts')
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='cashier_shifts')
@@ -598,6 +617,7 @@ class PaymentGatewayOrder(BaseUUIDModel):
     """
     Server-generated Razorpay / online payment orders with validated amounts and signature tracking.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     gateway_order_id = models.CharField(max_length=100, unique=True, db_index=True)
     gateway_name = models.CharField(max_length=50, default='RAZORPAY')
     invoice = models.ForeignKey(Invoice, on_delete=models.SET_NULL, null=True, blank=True, related_name='gateway_orders')
@@ -623,6 +643,7 @@ class PaymentWebhookLog(BaseUUIDModel):
     """
     Raw signed webhooks from payment gateways with cryptographic signature verification and idempotency.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     gateway_name = models.CharField(max_length=50, default='RAZORPAY')
     event_id = models.CharField(max_length=100, db_index=True)
     event_type = models.CharField(max_length=100)
@@ -647,6 +668,7 @@ class GatewaySettlement(BaseUUIDModel):
     """
     Reconciliation of gateway payouts, processing fees, GST on fees, and net payouts.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     settlement_id = models.CharField(max_length=100, unique=True, db_index=True)
     gateway_name = models.CharField(max_length=50, default='RAZORPAY')
     settlement_date = models.DateField()
@@ -669,6 +691,7 @@ class BillingAuditEvent(BaseUUIDModel):
     """
     Immutable audit logging for sensitive financial, discount, tariff, and payment events.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     action = models.CharField(max_length=100, db_index=True)
     entity_name = models.CharField(max_length=100, db_index=True)
     entity_id = models.CharField(max_length=100, db_index=True)
@@ -692,6 +715,7 @@ class InsuranceProvider(BaseUUIDModel):
     """
     Empanelled Third-Party Administrators (TPAs) and Private Health Insurers.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     name = models.CharField(max_length=150)
     code = models.CharField(max_length=50, unique=True, db_index=True)
     org_type = models.CharField(max_length=30, choices=OrganizationType.choices, default=OrganizationType.TPA)
@@ -720,6 +744,7 @@ class CorporateCustomer(BaseUUIDModel):
     """
     Corporate organizations and institutional clients under credit and corporate billing arrangements.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     name = models.CharField(max_length=150)
     code = models.CharField(max_length=50, unique=True, db_index=True)
     contact_person = models.CharField(max_length=100)
@@ -756,6 +781,7 @@ class PatientInsuranceCoverage(BaseUUIDModel):
     """
     Patient-specific policy, TPA card, or corporate beneficiary coverage record.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='insurance_coverages')
     provider = models.ForeignKey(InsuranceProvider, on_delete=models.PROTECT, null=True, blank=True, related_name='patient_coverages')
     corporate_customer = models.ForeignKey(CorporateCustomer, on_delete=models.PROTECT, null=True, blank=True, related_name='beneficiary_coverages')
@@ -797,6 +823,7 @@ class EligibilityCheck(BaseUUIDModel):
     """
     Formal eligibility verification history against TPA portal, API, or direct insurer desk.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     coverage = models.ForeignKey(PatientInsuranceCoverage, on_delete=models.PROTECT, related_name='eligibility_checks')
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='eligibility_history')
     checked_by = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='conducted_eligibility_checks')
@@ -830,6 +857,7 @@ class PreAuthorizationRequest(BaseUUIDModel):
     """
     Pre-authorization request and tracking for planned and emergency admissions.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     request_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='pre_authorizations')
     coverage = models.ForeignKey(PatientInsuranceCoverage, on_delete=models.PROTECT, related_name='pre_authorizations')
@@ -882,6 +910,7 @@ class InsuranceClaim(BaseUUIDModel):
     """
     Comprehensive Cashless, Reimbursement, and Corporate claim docket tracking.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     claim_number = models.CharField(max_length=50, unique=True, db_index=True)
     claim_type = models.CharField(max_length=25, choices=ClaimType.choices, default=ClaimType.CASHLESS)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='insurance_claims')
@@ -934,6 +963,7 @@ class ClaimDocument(BaseUUIDModel):
     """
     Secure document attachments linked to insurance claims dossiers.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     claim = models.ForeignKey(InsuranceClaim, on_delete=models.CASCADE, related_name='documents')
     document_type = models.CharField(max_length=35, choices=ClaimDocumentType.choices, default=ClaimDocumentType.OTHER)
     document_name = models.CharField(max_length=200)
@@ -968,6 +998,7 @@ class ClaimQuery(BaseUUIDModel):
     """
     Formal queries raised by TPA / Insurers with deadline and resubmission tracking.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     claim = models.ForeignKey(InsuranceClaim, on_delete=models.CASCADE, related_name='queries')
     query_number = models.CharField(max_length=50, unique=True, db_index=True)
     query_type = models.CharField(max_length=35, choices=ClaimQueryType.choices, default=ClaimQueryType.BILLING_QUERY)
@@ -997,6 +1028,7 @@ class ClaimSettlement(BaseUUIDModel):
     """
     Authoritative settlement receipts disbursed by TPA or Corporate.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     settlement_number = models.CharField(max_length=50, unique=True, db_index=True)
     claim = models.ForeignKey(InsuranceClaim, on_delete=models.PROTECT, related_name='settlements')
     settlement_reference = models.CharField(max_length=100)
@@ -1029,6 +1061,7 @@ class CorporateInvoice(BaseUUIDModel):
     """
     Consolidated corporate billing statement for corporate clients with multiple patient visits.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     invoice_number = models.CharField(max_length=50, unique=True, db_index=True)
     corporate_customer = models.ForeignKey(CorporateCustomer, on_delete=models.PROTECT, related_name='invoices')
     billing_period_start = models.DateField()
@@ -1058,6 +1091,7 @@ class AccountCategoryType(models.TextChoices):
 
 
 class AccountCategory(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     code = models.CharField(max_length=20, unique=True)
     name = models.CharField(max_length=100)
     category_type = models.CharField(max_length=20, choices=AccountCategoryType.choices)
@@ -1096,6 +1130,7 @@ class FiscalYear(BaseUUIDModel):
     """
     Hospital Financial Year configuration (e.g. FY 2026-27, Apr 1 to Mar 31).
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     name = models.CharField(max_length=50)
     code = models.CharField(max_length=20, unique=True, db_index=True)
     start_date = models.DateField()
@@ -1116,6 +1151,7 @@ class AccountingPeriod(BaseUUIDModel):
     """
     Hospital Accounting Period (Month / Quarter). Controls and prevents postings to closed periods.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     fiscal_year = models.ForeignKey(FiscalYear, on_delete=models.CASCADE, related_name='periods')
     period_number = models.PositiveIntegerField()
     period_name = models.CharField(max_length=50)
@@ -1141,6 +1177,7 @@ class AccountingPeriodAuditLog(BaseUUIDModel):
     """
     Audit trail for accounting period closing and reopening.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     period = models.ForeignKey(AccountingPeriod, on_delete=models.CASCADE, related_name='audit_logs')
     action = models.CharField(max_length=30)  # CLOSED, REOPENED, CREATED
     performed_by = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='period_audits')
@@ -1155,6 +1192,7 @@ class ChartOfAccount(BaseUUIDModel):
     """
     Hospital Chart of Accounts supporting Multi-Branch Double-Entry Accounting.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     account_code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=150)
     category = models.ForeignKey(AccountCategory, on_delete=models.PROTECT, related_name='accounts')
@@ -1213,6 +1251,7 @@ class JournalEntry(BaseUUIDModel):
     Double-Entry Accounting Journal Header. Strictly enforces Debit = Credit balance before posting.
     Supports complete voucher lifecycle: Draft -> Pending Approval -> Approved -> Posted -> Reversed.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     entry_number = models.CharField(max_length=60, unique=True, db_index=True)
     voucher_number = models.CharField(max_length=60, unique=True, null=True, blank=True, db_index=True)
     voucher_type = models.CharField(max_length=30, choices=JournalVoucherType.choices, default=JournalVoucherType.STANDARD)
@@ -1275,6 +1314,7 @@ class JournalLineType(models.TextChoices):
 
 
 class JournalLineItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     journal_entry = models.ForeignKey(JournalEntry, on_delete=models.CASCADE, related_name='lines')
     account = models.ForeignKey(ChartOfAccount, on_delete=models.PROTECT, related_name='journal_lines')
     entry_type = models.CharField(max_length=10, choices=JournalLineType.choices)
@@ -1314,6 +1354,7 @@ class JournalAuditLog(BaseUUIDModel):
     """
     Immutable audit record for every action in the journal voucher lifecycle.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     journal_entry = models.ForeignKey(JournalEntry, on_delete=models.CASCADE, related_name='audit_logs')
     action = models.CharField(max_length=50)  # CREATED, SUBMITTED, APPROVED, REJECTED, POSTED, REVERSED, ADJUSTED, DOCUMENT_ATTACHED
     from_status = models.CharField(max_length=30, blank=True)
@@ -1331,6 +1372,7 @@ class JournalDocument(BaseUUIDModel):
     """
     Supporting attachments and documentation for journal vouchers.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     journal_entry = models.ForeignKey(JournalEntry, on_delete=models.CASCADE, related_name='documents')
     document_type = models.CharField(max_length=50, default='VOUCHER_ATTACHMENT')
     file_name = models.CharField(max_length=255)
@@ -1348,6 +1390,7 @@ class BankAccount(BaseUUIDModel):
     """
     Hospital Operating & Treasury Bank Accounts.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     bank_name = models.CharField(max_length=100)
     account_number = models.CharField(max_length=50, unique=True)
     branch_code = models.CharField(max_length=50, blank=True)
@@ -1365,6 +1408,7 @@ class BankTransaction(BaseUUIDModel):
     """
     Imported bank statement transactions for automated bank reconciliation.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     bank_account = models.ForeignKey(BankAccount, on_delete=models.CASCADE, related_name='transactions')
     transaction_date = models.DateField()
     reference_number = models.CharField(max_length=100)
@@ -1414,6 +1458,7 @@ class InvestmentRegister(BaseUUIDModel):
     Hospital Treasury Investments, Fixed Deposits, Bonds, and Market Securities.
     Integrates with Section 13 Financial Accounts and Section 14 Financial Transactions.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     investment_code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=150)
     category = models.CharField(max_length=30, choices=InvestmentCategory.choices)
@@ -1523,6 +1568,7 @@ class LoanRegister(BaseUUIDModel):
     Supports Section 16 Enterprise Debt Management, amortization schedules,
     repayment events, and Section 13/14 financial ledger integrations.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     loan_account_number = models.CharField(max_length=50, unique=True, db_index=True)
     lender_name = models.CharField(max_length=150)
     loan_type = models.CharField(max_length=40, choices=LoanType.choices, default=LoanType.TERM_LOAN)
@@ -1590,6 +1636,7 @@ class BudgetPlan(BaseUUIDModel):
     """
     Departmental Annual Operating Budgets and Variance Tracking.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     fiscal_year = models.CharField(max_length=10, help_text="e.g. 2026-2027")
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='budgets')
     department = models.ForeignKey(Department, on_delete=models.PROTECT, related_name='budgets')
@@ -1644,6 +1691,7 @@ class FinancialAccount(BaseUUIDModel):
     Provides strict server-side validation, balance computation, masked identifiers,
     and audit capabilities.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     account_code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=150)
     account_type = models.CharField(max_length=40, choices=FinancialAccountType.choices)
@@ -1770,6 +1818,7 @@ class FinancialAccountTransaction(BaseUUIDModel):
     to payments, claims, invoices, loans, investments, and journal entries.
     Supports complete Section 14 transaction lifecycle: Draft -> Pending -> Approved -> Posted -> Reconciled.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     account = models.ForeignKey(FinancialAccount, on_delete=models.PROTECT, related_name='ledger_transactions')
     transaction_number = models.CharField(max_length=60, unique=True, db_index=True)
     transaction_date = models.DateField(default=timezone.localdate)
@@ -1836,6 +1885,7 @@ class FinancialTransactionAuditLog(BaseUUIDModel):
     Immutable audit record for every action, status transition, and approval decision
     in the financial transaction lifecycle.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     transaction = models.ForeignKey(FinancialAccountTransaction, on_delete=models.CASCADE, related_name='audit_logs')
     action = models.CharField(max_length=50)  # CREATED, SUBMITTED, APPROVED, REJECTED, POSTED, REVERSED, CANCELLED, UPDATED, DOCUMENT_ATTACHED
     from_status = models.CharField(max_length=30, blank=True)
@@ -1858,6 +1908,7 @@ class BankStatementImport(BaseUUIDModel):
     Import Batch record for Bank Statements uploaded via CSV.
     Prevents silent duplicates through batch tracking and checksums.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     account = models.ForeignKey(FinancialAccount, on_delete=models.CASCADE, related_name='statement_imports')
     batch_number = models.CharField(max_length=60, unique=True, db_index=True)
     file_name = models.CharField(max_length=255)
@@ -1892,6 +1943,7 @@ class BankStatementEntry(BaseUUIDModel):
     Individual line items from imported bank statement files.
     Preserved for reconciliation, audit, and side-by-side matching.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     statement_import = models.ForeignKey(BankStatementImport, on_delete=models.CASCADE, related_name='entries')
     account = models.ForeignKey(FinancialAccount, on_delete=models.CASCADE, related_name='statement_entries')
     entry_date = models.DateField()
@@ -1927,6 +1979,7 @@ class AccountReconciliation(BaseUUIDModel):
     Formal Bank & Settlement Reconciliation Session.
     Enforces separation of duties: preparer cannot approve the reconciliation.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     reconciliation_number = models.CharField(max_length=60, unique=True, db_index=True)
     account = models.ForeignKey(FinancialAccount, on_delete=models.PROTECT, related_name='reconciliations')
     statement_import = models.ForeignKey(BankStatementImport, on_delete=models.SET_NULL, null=True, blank=True, related_name='reconciliations')
@@ -1965,6 +2018,7 @@ class FinancialAccountDocument(BaseUUIDModel):
     Supporting Documents attached to Financial Accounts, Transactions, and Reconciliation records.
     Restricted to authorized finance staff with server-side validation.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     account = models.ForeignKey(FinancialAccount, on_delete=models.CASCADE, null=True, blank=True, related_name='documents')
     transaction = models.ForeignKey(FinancialAccountTransaction, on_delete=models.CASCADE, null=True, blank=True, related_name='documents')
     investment = models.ForeignKey(InvestmentRegister, on_delete=models.CASCADE, null=True, blank=True, related_name='financial_account_documents')
@@ -2002,6 +2056,7 @@ class InvestmentIncomeRecord(BaseUUIDModel):
     Hospital Treasury Investment Income Receipts (Interest & Dividends).
     Integrates directly with Section 13 Financial Accounts and Section 14 Financial Transactions.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     investment = models.ForeignKey(InvestmentRegister, on_delete=models.CASCADE, related_name='income_records')
     income_type = models.CharField(max_length=30, choices=InvestmentIncomeType.choices, default=InvestmentIncomeType.INTEREST)
     receipt_date = models.DateField()
@@ -2029,6 +2084,7 @@ class InvestmentValuationHistory(BaseUUIDModel):
     Mark-to-Market Valuation History for Hospital Treasury Portfolio.
     Records historical valuations, NAV updates, and unrealized yield.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     investment = models.ForeignKey(InvestmentRegister, on_delete=models.CASCADE, related_name='valuation_history')
     valuation_date = models.DateField()
     unit_price_or_nav = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
@@ -2051,6 +2107,7 @@ class InvestmentAuditLog(BaseUUIDModel):
     Immutable Chronological Audit Trail for Section 15 Investment Portfolio.
     Records creation, approval, purchase, income receipt, valuation updates, redemption, and closure.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     investment = models.ForeignKey(InvestmentRegister, on_delete=models.CASCADE, related_name='audit_logs')
     action = models.CharField(max_length=50)
     actor = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='investment_audit_logs')
@@ -2083,6 +2140,7 @@ class InvestmentDocument(BaseUUIDModel):
     Supporting Documents attached to Hospital Treasury Investments.
     Certificates, deposit slips, fund statements, TDS vouchers.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     investment = models.ForeignKey(InvestmentRegister, on_delete=models.CASCADE, related_name='documents')
     document_type = models.CharField(max_length=40, choices=InvestmentDocumentType.choices, default=InvestmentDocumentType.DEPOSIT_CERTIFICATE)
     title = models.CharField(max_length=200)
@@ -2116,6 +2174,7 @@ class LoanRepaymentSchedule(BaseUUIDModel):
     Detailed Amortization & Repayment Schedule installments for Hospital Term Loans.
     Stores principal, interest, fees, opening and closing balance per installment.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     loan = models.ForeignKey(LoanRegister, on_delete=models.CASCADE, related_name='repayment_schedules')
     installment_number = models.PositiveIntegerField()
     due_date = models.DateField(db_index=True)
@@ -2149,6 +2208,7 @@ class LoanRepaymentRecord(BaseUUIDModel):
     Actual Repayment Transactions executed against Hospital Loans.
     Integrates directly with Section 13 Financial Accounts and Section 14 Financial Transactions.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     loan = models.ForeignKey(LoanRegister, on_delete=models.CASCADE, related_name='repayment_records')
     installment = models.ForeignKey(LoanRepaymentSchedule, on_delete=models.SET_NULL, null=True, blank=True, related_name='repayment_records')
     repayment_number = models.CharField(max_length=60, unique=True, db_index=True)
@@ -2211,6 +2271,7 @@ class HospitalLiability(BaseUUIDModel):
     - Accrued Expenses and Statutory Taxes
     - Short-Term and Long-Term Obligations
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     liability_number = models.CharField(max_length=60, unique=True, db_index=True)
     title = models.CharField(max_length=200)
     category = models.CharField(max_length=40, choices=LiabilityCategory.choices, default=LiabilityCategory.SUPPLIER_PAYABLE)
@@ -2255,6 +2316,7 @@ class LiabilityPaymentRecord(BaseUUIDModel):
     Payments made towards Hospital Liabilities.
     Debits the servicing financial account and records Section 14 Financial Account Transaction.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     liability = models.ForeignKey(HospitalLiability, on_delete=models.CASCADE, related_name='payments')
     payment_number = models.CharField(max_length=60, unique=True, db_index=True)
     payment_date = models.DateField(default=timezone.localdate)
@@ -2279,6 +2341,7 @@ class LoanAuditLog(BaseUUIDModel):
     Immutable chronological audit trail for Loan Management (Section 16).
     Records creation, terms amendments, approvals, disbursements, repayments, and closures.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     loan = models.ForeignKey(LoanRegister, on_delete=models.CASCADE, related_name='audit_logs')
     action = models.CharField(max_length=50)
     actor = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='loan_audit_logs')
@@ -2302,6 +2365,7 @@ class LiabilityAuditLog(BaseUUIDModel):
     Immutable chronological audit trail for Liability Management (Section 16).
     Records creation, priority adjustments, payments, write-offs, and settlements.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     liability = models.ForeignKey(HospitalLiability, on_delete=models.CASCADE, related_name='audit_logs')
     action = models.CharField(max_length=50)
     actor = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='liability_audit_logs')
@@ -2334,6 +2398,7 @@ class LoanDocument(BaseUUIDModel):
     """
     Supporting Documents attached to Hospital Loans.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     loan = models.ForeignKey(LoanRegister, on_delete=models.CASCADE, related_name='documents')
     document_type = models.CharField(max_length=40, choices=LoanDocumentType.choices, default=LoanDocumentType.SANCTION_LETTER)
     title = models.CharField(max_length=200)
@@ -2364,6 +2429,7 @@ class LiabilityDocument(BaseUUIDModel):
     """
     Supporting Documents attached to Hospital Liabilities.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     liability = models.ForeignKey(HospitalLiability, on_delete=models.CASCADE, related_name='documents')
     document_type = models.CharField(max_length=40, choices=LiabilityDocumentType.choices, default=LiabilityDocumentType.VENDOR_INVOICE)
     title = models.CharField(max_length=200)
@@ -2412,6 +2478,7 @@ class FinancialBudget(BaseUUIDModel):
     Supports role-based authorization: Draft -> Pending Approval -> Approved -> Closed,
     with immutable historical tracking and revisions.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     budget_code = models.CharField(max_length=60, unique=True, db_index=True)
     fiscal_year = models.CharField(max_length=15, default="2026-2027", help_text="e.g. 2026-2027")
     period_type = models.CharField(max_length=20, choices=BudgetPeriodType.choices, default=BudgetPeriodType.ANNUAL)
@@ -2453,6 +2520,7 @@ class BudgetLineItem(BaseUUIDModel):
     """
     Detailed Line Item allocation under a Financial Budget.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     budget = models.ForeignKey(FinancialBudget, on_delete=models.CASCADE, related_name='line_items')
     category_name = models.CharField(max_length=120)
     chart_of_account = models.ForeignKey('ChartOfAccount', on_delete=models.SET_NULL, null=True, blank=True, related_name='budget_line_items')
@@ -2472,6 +2540,7 @@ class BudgetRevision(BaseUUIDModel):
     """
     Audit log of formal budget revisions and amount adjustments for approved budgets.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     budget = models.ForeignKey(FinancialBudget, on_delete=models.CASCADE, related_name='revisions')
     revision_number = models.PositiveIntegerField(default=1)
     previous_amount = models.DecimalField(max_digits=14, decimal_places=2)
@@ -2502,6 +2571,7 @@ class CapitalExpenditurePlan(BaseUUIDModel):
     Capital Expenditure (CapEx) Planning and Acquisition Pipeline.
     Distinguishes proposed expenditure, approved commitment, actual purchase, and cash outflow.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     capex_code = models.CharField(max_length=60, unique=True, db_index=True)
     project_name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
@@ -2540,6 +2610,7 @@ class MinimumCashThreshold(BaseUUIDModel):
     """
     Configurable minimum liquidity safety margins for individual accounts or entire hospital.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     financial_account = models.ForeignKey(FinancialAccount, on_delete=models.CASCADE, null=True, blank=True, related_name='minimum_cash_thresholds')
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, null=True, blank=True, related_name='minimum_cash_thresholds')
     is_hospital_wide = models.BooleanField(default=False)
@@ -2573,6 +2644,7 @@ class LiquidityAlert(BaseUUIDModel):
     Dynamic Treasury & Liquidity Risk Alerts computed from real financial accounts,
     schedules, loan obligations, payroll, and cash forecasts.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     alert_type = models.CharField(max_length=40, choices=LiquidityAlertType.choices)
     severity = models.CharField(max_length=20, choices=ThresholdSeverity.choices, default=ThresholdSeverity.HIGH)
     financial_account = models.ForeignKey(FinancialAccount, on_delete=models.SET_NULL, null=True, blank=True, related_name='liquidity_alerts')
@@ -2597,6 +2669,7 @@ class CashFlowForecastAssumption(BaseUUIDModel):
     """
     Documented forecasting assumptions for calculating expected collections and payouts.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     name = models.CharField(max_length=150, default='Standard Hospital Horizon Model')
     horizon_days = models.IntegerField(default=30)
     patient_realization_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.85'), help_text="e.g. 0.85 = 85% collection rate")

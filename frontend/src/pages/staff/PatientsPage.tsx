@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import jsQR from 'jsqr';
 import {
   Users,
   Search,
@@ -20,6 +21,8 @@ import {
   RefreshCw,
   Clock,
   UserCheck,
+  QrCode,
+  Upload,
 } from 'lucide-react';
 import { patientService } from '../../services/api';
 import { parseApiError } from '../../utils/errorHandler';
@@ -98,6 +101,68 @@ export const PatientsPage: React.FC = () => {
   const [policyNumber, setPolicyNumber] = useState('');
   const [initialConsent, setInitialConsent] = useState('GENERAL_TREATMENT');
   const [consentNotes, setConsentNotes] = useState('');
+  const abhaQrFileRef = useRef<HTMLInputElement | null>(null);
+  const [abhaImportStatus, setAbhaImportStatus] = useState<string | null>(null);
+
+  const applyAbhaQrPayload = (rawText: string) => {
+    try {
+      const parsed = JSON.parse(rawText);
+      const fullName = String(parsed.name || '').trim();
+      if (fullName) {
+        const parts = fullName.split(/\s+/);
+        setFirstName(parts[0] || '');
+        setLastName(parts.slice(1).join(' '));
+      }
+      if (parsed.gender) {
+        const g = String(parsed.gender).toUpperCase();
+        setGender(g.startsWith('F') ? 'FEMALE' : g.startsWith('M') ? 'MALE' : 'OTHER');
+      }
+      if (parsed.dob) {
+        const dobStr = String(parsed.dob).trim();
+        if (/^\d{2}-\d{2}-\d{4}$/.test(dobStr)) {
+          const [dd, mm, yyyy] = dobStr.split('-');
+          setDob(`${yyyy}-${mm}-${dd}`);
+        } else if (/^\d{4}-\d{2}-\d{2}$/.test(dobStr)) {
+          setDob(dobStr);
+        }
+      }
+      if (parsed.mobile) setPhoneNumber(String(parsed.mobile));
+      if (parsed.address) setAddress(String(parsed.address));
+      const abhaId = parsed.hidn || parsed.abhaNumber || '';
+      const abhaAddr = parsed.hid || parsed.abhaAddress || '';
+      setAbhaImportStatus(`Auto-filled from ABHA QR${abhaId ? ` (${abhaId})` : ''}${abhaAddr ? ` • ${abhaAddr}` : ''}`);
+      setRegError(null);
+    } catch {
+      setRegError('Scanned QR is not a valid ABHA JSON payload.');
+    }
+  };
+
+  const handleAbhaQrImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0);
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const decoded = jsQR(imageData.data, imageData.width, imageData.height);
+        if (decoded?.data) {
+          applyAbhaQrPayload(decoded.data);
+        } else {
+          setRegError('No QR code found in the uploaded image.');
+        }
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   // Duplicate Detection & Merge State
   const [showDuplicatesModal, setShowDuplicatesModal] = useState(false);
@@ -688,6 +753,53 @@ export const PatientsPage: React.FC = () => {
             {/* Step 1: Demographics */}
             {regStep === 'IDENTITY' && (
               <div className="space-y-3">
+                {/* Fast ABHA QR Scan & Share Auto-Fill */}
+                <div className="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs text-cyan-200">
+                    <QrCode className="w-4 h-4 text-cyan-400 shrink-0" />
+                    <span><strong>ABHA Scan &amp; Share:</strong> Auto-fill demographics from patient&apos;s ABHA QR</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={abhaQrFileRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAbhaQrImageUpload}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => abhaQrFileRef.current?.click()}
+                      className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <Upload className="w-3 h-3" /> Upload ABHA QR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyAbhaQrPayload(
+                          JSON.stringify({
+                            hidn: '12-3456-7890-1234',
+                            hid: 'riya.sharma@sbx',
+                            name: 'Riya Sharma',
+                            gender: 'F',
+                            dob: '15-08-1995',
+                            mobile: '9876543210',
+                          })
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-[11px] font-semibold"
+                    >
+                      Sample ABHA Fill
+                    </button>
+                  </div>
+                </div>
+                {abhaImportStatus && (
+                  <div className="px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[11px] font-medium">
+                    {abhaImportStatus}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs text-slate-300 font-medium block mb-1">First Name *</label>

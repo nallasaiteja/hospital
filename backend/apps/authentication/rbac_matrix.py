@@ -16,10 +16,12 @@ class DataScope:
     ASSIGNED_WARD = 'ASSIGNED_WARD'  # Assigned wards, beds, nursing care plans
     DEPT = 'DEPT'                    # Assigned department staff, shifts, attendance, workload, logs
     BRANCH = 'BRANCH'                # Assigned branch operational scope
-    ORG = 'ORG'                      # Multi-branch enterprise scope
+    ORG = 'ORG'                      # Multi-branch single-hospital organization scope
+    PLATFORM = 'PLATFORM'            # SaaS Platform operator scope (tenant lifecycle, never clinical EMR)
 
 
 ROLE_DATA_SCOPES = {
+    RoleEnum.PLATFORM_SUPER_ADMIN: DataScope.PLATFORM,
     RoleEnum.SUPER_ADMIN: DataScope.ORG,
     RoleEnum.HOSPITAL_ADMIN: DataScope.ORG,
     RoleEnum.BRANCH_MANAGER: DataScope.BRANCH,
@@ -84,6 +86,11 @@ ALL_MODULES = [
 
 # 3D Role -> Module -> Allowed Actions Matrix
 ROLE_MODULE_ACTIONS = {
+    # 0. PLATFORM SUPER ADMIN: SaaS platform management ONLY (no unrestricted clinical EMR access)
+    RoleEnum.PLATFORM_SUPER_ADMIN: {
+        'PLATFORM_ADMIN': ['view', 'create', 'edit', 'delete', 'manage', 'approve', 'export'],
+        'SETTINGS_AUDIT': ['view', 'export'],
+    },
     # A. SUPER ADMIN: Overall system administration, user/role/permission config, branch/dept config, security & system audit logs (4 sections)
     RoleEnum.SUPER_ADMIN: {
         'DASHBOARD': ['view', 'export'],

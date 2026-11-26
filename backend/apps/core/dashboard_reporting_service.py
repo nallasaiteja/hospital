@@ -8,7 +8,7 @@ from django.core.paginator import Paginator
 from apps.core.models import Hospital, Branch, Department
 from apps.authentication.models import UserProfile, StaffProfile, PatientProfile, RoleEnum
 from apps.clinical.models import (
-    Appointment, AppointmentStatus,
+    Appointment, AppointmentStatus, AppointmentType,
     InpatientAdmission, AdmissionStatus,
     EmergencyEncounter, EmergencyStatus, TriageAcuity,
     Bed, BedStatus, Ward,
@@ -467,6 +467,203 @@ class DashboardReportingService:
             },
             'doctor_workload': list(doctor_workload),
             'ward_distribution': list(ward_distribution)
+        }
+
+    # =========================================================================
+    # 3B. OPD CENSUS & CONSULTATION REVENUE ANALYTICS REPORT
+    # =========================================================================
+
+    @classmethod
+    def get_opd_census_analytics(cls, branch_id=None, from_date=None, to_date=None):
+        """
+        OPD Performance & Consultation Revenue Report.
+        Audited clinical volume, completion rates, and doctor-wise consultation billing receipts.
+        Derives strictly from persisted Supabase PostgreSQL database records (Appointment, Invoice, Payment, StaffProfile).
+        """
+        today = cls.get_hospital_today(branch_id)
+        start_date, end_date, start_dt, end_dt = cls.parse_date_filters(from_date, to_date)
+
+        # 1. Base query for qualifying OPD consultations in date range
+        appts_qs = Appointment.objects.filter(appointment_date__range=[start_date, end_date])
+        if branch_id:
+            appts_qs = appts_qs.filter(branch_id=branch_id)
+
+        # Optimize queries with select_related & prefetch_related
+        appts_qs = appts_qs.select_related(
+            'doctor__user_profile', 'doctor__department', 'department', 'branch', 'invoice'
+        ).prefetch_related('billing_invoices')
+
+        total_consultations = appts_qs.count()
+        completed_consultations = appts_qs.filter(status=AppointmentStatus.COMPLETED).count()
+        walk_in_consultations = appts_qs.filter(appointment_type=AppointmentType.WALK_IN).count()
+        scheduled_consultations = appts_qs.filter(appointment_type=AppointmentType.SCHEDULED).count()
+
+        completion_rate = round((completed_consultations / total_consultations * Decimal('100.0')), 1) if total_consultations > 0 else 0.0
+
+        # 2. Doctor-wise and overall revenue aggregation
+        # Ensure zero double-counting of invoices or payments
+        doctor_map = {}
+        processed_invoice_ids = set()
+        total_billed_revenue = Decimal('0.00')
+        total_collected_revenue = Decimal('0.00')
+        total_outstanding_balance = Decimal('0.00')
+        generated_invoice_count = 0
+
+        for appt in appts_qs:
+            doc = appt.doctor
+            doc_id = str(doc.id) if doc else 'UNKNOWN'
+
+            # Format doctor name cleanly with Dr. prefix if not already present
+            if doc and doc.user_profile:
+                full_name = doc.user_profile.full_name or f"{doc.user_profile.first_name} {doc.user_profile.last_name}".strip()
+                if not full_name.startswith('Dr.') and not full_name.startswith('Dr '):
+                    doc_name = f"Dr. {full_name}"
+                else:
+                    doc_name = full_name
+            else:
+                doc_name = 'Unassigned Clinician'
+
+            dept_name = (
+                appt.department.name if appt.department
+                else (doc.department.name if doc and doc.department else (doc.specialization or 'General OPD'))
+            )
+
+            if doc_id not in doctor_map:
+                doctor_map[doc_id] = {
+                    'doctor_id': doc_id,
+                    'doctor_name': doc_name,
+                    'department_name': dept_name,
+                    'total_consultations': 0,
+                    'completed_consultations': 0,
+                    'walk_in_consultations': 0,
+                    'scheduled_consultations': 0,
+                    'billed_revenue': Decimal('0.00'),
+                    'collected_revenue': Decimal('0.00'),
+                    'outstanding_balance': Decimal('0.00'),
+                    'invoice_count': 0,
+                }
+
+            entry = doctor_map[doc_id]
+            entry['total_consultations'] += 1
+
+            if appt.status == AppointmentStatus.COMPLETED:
+                entry['completed_consultations'] += 1
+
+            if appt.appointment_type == AppointmentType.WALK_IN:
+                entry['walk_in_consultations'] += 1
+            else:
+                entry['scheduled_consultations'] += 1
+
+            # Identify valid linked invoice for this consultation
+            candidate_invs = []
+            if appt.invoice and appt.invoice.status != InvoiceStatus.CANCELLED:
+                candidate_invs.append(appt.invoice)
+            for inv in appt.billing_invoices.all():
+                if inv.status != InvoiceStatus.CANCELLED and inv not in candidate_invs:
+                    candidate_invs.append(inv)
+
+            # If no formal invoice is linked, but appointment captured a consultation fee
+            if not candidate_invs and appt.captured_consultation_fee and appt.captured_consultation_fee > Decimal('0.00'):
+                fee_amt = Decimal(str(appt.captured_consultation_fee))
+                entry['billed_revenue'] += fee_amt
+                total_billed_revenue += fee_amt
+                if appt.status in [AppointmentStatus.COMPLETED, AppointmentStatus.IN_CONSULTATION, AppointmentStatus.CHECKED_IN]:
+                    entry['collected_revenue'] += fee_amt
+                    total_collected_revenue += fee_amt
+                else:
+                    entry['outstanding_balance'] += fee_amt
+                    total_outstanding_balance += fee_amt
+            else:
+                for inv in candidate_invs:
+                    if inv.id not in processed_invoice_ids:
+                        processed_invoice_ids.add(inv.id)
+                        inv_billed = inv.total_amount or Decimal('0.00')
+                        inv_paid = inv.paid_amount or Decimal('0.00')
+                        if inv.status == InvoiceStatus.REFUNDED:
+                            inv_paid = max(Decimal('0.00'), inv_paid - (inv.refunded_amount or Decimal('0.00')))
+                        inv_balance = max(Decimal('0.00'), inv.balance_amount if inv.balance_amount is not None else (inv_billed - inv_paid))
+
+                        entry['billed_revenue'] += inv_billed
+                        entry['collected_revenue'] += inv_paid
+                        entry['outstanding_balance'] += inv_balance
+                        entry['invoice_count'] += 1
+
+                        total_billed_revenue += inv_billed
+                        total_collected_revenue += inv_paid
+                        total_outstanding_balance += inv_balance
+                        generated_invoice_count += 1
+
+        # Also account for any standalone OPD invoices in date range not linked to an appt
+        opd_invoices = Invoice.objects.filter(
+            encounter_type='OPD',
+            invoice_date__range=[start_date, end_date]
+        ).exclude(status=InvoiceStatus.CANCELLED)
+        if branch_id:
+            opd_invoices = opd_invoices.filter(branch_id=branch_id)
+
+        for inv in opd_invoices:
+            if inv.id not in processed_invoice_ids:
+                processed_invoice_ids.add(inv.id)
+                inv_billed = inv.total_amount or Decimal('0.00')
+                inv_paid = inv.paid_amount or Decimal('0.00')
+                if inv.status == InvoiceStatus.REFUNDED:
+                    inv_paid = max(Decimal('0.00'), inv_paid - (inv.refunded_amount or Decimal('0.00')))
+                inv_balance = max(Decimal('0.00'), inv.balance_amount if inv.balance_amount is not None else (inv_billed - inv_paid))
+
+                total_billed_revenue += inv_billed
+                total_collected_revenue += inv_paid
+                total_outstanding_balance += inv_balance
+                generated_invoice_count += 1
+
+                # If invoice is linked to an appointment or doctor
+                doc_id = 'GENERAL_OPD'
+                if inv.appointment and inv.appointment.doctor:
+                    doc = inv.appointment.doctor
+                    doc_id = str(doc.id)
+                if doc_id in doctor_map:
+                    doctor_map[doc_id]['billed_revenue'] += inv_billed
+                    doctor_map[doc_id]['collected_revenue'] += inv_paid
+                    doctor_map[doc_id]['outstanding_balance'] += inv_balance
+                    doctor_map[doc_id]['invoice_count'] += 1
+
+        # Format doctor list, sorted by total consultations desc, then billed revenue desc
+        doctor_breakdown = []
+        for entry in doctor_map.values():
+            doctor_breakdown.append({
+                'doctor_id': entry['doctor_id'],
+                'doctor_name': entry['doctor_name'],
+                'department_name': entry['department_name'],
+                'total_consultations': entry['total_consultations'],
+                'completed_consultations': entry['completed_consultations'],
+                'walk_in_consultations': entry['walk_in_consultations'],
+                'scheduled_consultations': entry['scheduled_consultations'],
+                'billed_revenue': float(entry['billed_revenue']),
+                'collected_revenue': float(entry['collected_revenue']),
+                'outstanding_balance': float(entry['outstanding_balance']),
+                'invoice_count': entry['invoice_count'],
+            })
+
+        doctor_breakdown.sort(key=lambda x: (x['total_consultations'], x['billed_revenue']), reverse=True)
+
+        return {
+            'as_of_date': str(today),
+            'date_range': {
+                'from_date': str(start_date),
+                'to_date': str(end_date),
+            },
+            'branch_id': branch_id,
+            'summary': {
+                'total_consultations': total_consultations,
+                'completed_consultations': completed_consultations,
+                'walk_in_consultations': walk_in_consultations,
+                'scheduled_consultations': scheduled_consultations,
+                'completion_rate_pct': float(completion_rate),
+                'billed_revenue': float(total_billed_revenue),
+                'collected_revenue': float(total_collected_revenue),
+                'outstanding_balance': float(total_outstanding_balance),
+                'generated_invoice_count': generated_invoice_count,
+            },
+            'doctor_breakdown': doctor_breakdown,
         }
 
     # =========================================================================

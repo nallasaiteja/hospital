@@ -328,7 +328,28 @@ class SupplierQuotationViewSet(viewsets.ModelViewSet):
                 quotation.total_amount = total_calc
                 quotation.save(update_fields=['total_amount'])
 
+            _ensure_comparative_statement(requisition, request.user)
+
         return Response(SupplierQuotationSerializer(quotation).data, status=status.HTTP_201_CREATED)
+
+
+def _ensure_comparative_statement(requisition, user=None, notes='Auto-compiled from recorded vendor quotations.'):
+    """
+    Ensures a ComparativeStatement exists for any PurchaseRequisition that has vendor quotations.
+    """
+    existing = ComparativeStatement.objects.filter(requisition=requisition).first()
+    if existing:
+        return existing
+    staff = getattr(user, 'staff_profile', None) if user else None
+    if not staff:
+        staff = StaffProfile.objects.first()
+    return ComparativeStatement.objects.create(
+        statement_number=f"CS-{uuid.uuid4().hex[:6].upper()}",
+        requisition=requisition,
+        prepared_by=staff,
+        prepared_at=timezone.now(),
+        notes=notes,
+    )
 
 
 class ComparativeStatementViewSet(viewsets.ModelViewSet):
@@ -340,6 +361,13 @@ class ComparativeStatementViewSet(viewsets.ModelViewSet):
     serializer_class = ComparativeStatementSerializer
 
     def get_queryset(self):
+        # Auto-compile statements for any requisitions that have recorded quotations without a statement
+        orphan_reqs = PurchaseRequisition.objects.filter(
+            quotations__isnull=False,
+            comparative_statement__isnull=True
+        ).distinct()
+        for req in orphan_reqs:
+            _ensure_comparative_statement(req, getattr(self.request, 'user', None))
         return ComparativeStatement.objects.all().order_by('-prepared_at')
 
     def create(self, request, *args, **kwargs):

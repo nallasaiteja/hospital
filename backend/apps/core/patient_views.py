@@ -82,11 +82,14 @@ class PatientDashboardStatsView(APIView):
 
     @extend_schema(summary="Patient Management Dashboard Stats")
     def get(self, request):
+        from apps.core.tenant_queryset import filter_queryset_by_tenant, validate_branch_belongs_to_tenant
         today = datetime.date.today()
         week_ago = timezone.now() - datetime.timedelta(days=7)
         branch_id = request.query_params.get('branch_id')
+        if branch_id:
+            validate_branch_belongs_to_tenant(branch_id, request)
 
-        patient_qs = PatientProfile.objects.all()
+        patient_qs = filter_queryset_by_tenant(PatientProfile.objects.all(), request)
         if branch_id:
             patient_qs = patient_qs.filter(primary_branch_id=branch_id)
 
@@ -96,7 +99,7 @@ class PatientDashboardStatsView(APIView):
         recently_updated = patient_qs.filter(updated_at__gte=week_ago).count()
 
         # Appointments metrics
-        appt_qs = Appointment.objects.all()
+        appt_qs = filter_queryset_by_tenant(Appointment.objects.all(), request)
         if branch_id:
             appt_qs = appt_qs.filter(branch_id=branch_id)
 
@@ -153,12 +156,15 @@ class PatientManagementView(APIView):
                 'page_size': 10,
             }, status=status.HTTP_200_OK)
 
+        from apps.core.tenant_queryset import filter_queryset_by_tenant, validate_branch_belongs_to_tenant
         qs = PatientProfile.objects.select_related(
             'user_profile', 'primary_branch', 'merged_into'
         ).prefetch_related('consents', 'documents').all()
+        qs = filter_queryset_by_tenant(qs, request)
 
         branch_id = request.query_params.get('branch_id')
         if branch_id:
+            validate_branch_belongs_to_tenant(branch_id, request)
             qs = qs.filter(primary_branch_id=branch_id)
 
         search = request.query_params.get('search')

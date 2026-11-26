@@ -31,6 +31,7 @@ class EmployeeDetail(BaseUUIDModel):
     Extended Employee Profile for HR governance, emergency contacts, statutory identity,
     and separation tracking, linked 1-to-1 with StaffProfile.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     staff = models.OneToOneField(StaffProfile, on_delete=models.CASCADE, related_name='employee_detail')
     employment_type = models.CharField(max_length=30, choices=EmploymentType.choices, default=EmploymentType.FULL_TIME)
     reporting_manager = models.ForeignKey(StaffProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name='subordinates')
@@ -69,6 +70,7 @@ class EmployeeDocument(BaseUUIDModel):
     """
     Employment contracts, educational certificates, medical licenses, and verification proofs.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     DOCUMENT_TYPES = [
         ('RESUME', 'Curriculum Vitae / Resume'),
         ('OFFER_LETTER', 'Signed Offer / Appointment Letter'),
@@ -99,6 +101,7 @@ class HospitalShift(BaseUUIDModel):
     """
     24/7 Hospital Operational Shifts with overnight support, break durations, and staffing requirements.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='hospital_shifts')
     department = models.ForeignKey(Department, on_delete=models.SET_NULL, null=True, blank=True, related_name='hospital_shifts')
     shift_code = models.CharField(max_length=30, db_index=True)
@@ -122,6 +125,7 @@ class ShiftRosterAssignment(BaseUUIDModel):
     """
     Employee shift schedule assignments with conflict prevention and swap tracking.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     ASSIGNMENT_STATUS = [
         ('SCHEDULED', 'Scheduled'),
         ('CONFIRMED', 'Confirmed by Staff'),
@@ -164,6 +168,7 @@ class EmployeeAttendance(BaseUUIDModel):
     """
     Daily Staff Clock-In, Clock-Out, Working Hours Calculation, and Overtime Tracking.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     staff = models.ForeignKey(StaffProfile, on_delete=models.CASCADE, related_name='attendance_records')
     date = models.DateField(db_index=True)
     shift = models.ForeignKey(HospitalShift, on_delete=models.SET_NULL, null=True, blank=True, related_name='attendance_records')
@@ -209,6 +214,7 @@ class LeaveStatus(models.TextChoices):
 
 
 class LeaveRequest(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     staff = models.ForeignKey(StaffProfile, on_delete=models.CASCADE, related_name='leave_requests')
     leave_type = models.CharField(max_length=20, choices=LeaveType.choices)
     start_date = models.DateField()
@@ -232,6 +238,7 @@ class LeaveBalance(BaseUUIDModel):
     """
     Annual Leave Quotas, Accruals, and Remaining Balances per staff member.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     staff = models.ForeignKey(StaffProfile, on_delete=models.CASCADE, related_name='leave_balances')
     fiscal_year = models.CharField(max_length=20, default='2026-2027')
     leave_type = models.CharField(max_length=20, choices=LeaveType.choices)
@@ -252,6 +259,7 @@ class HospitalHoliday(BaseUUIDModel):
     """
     Hospital official annual calendar holidays.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     name = models.CharField(max_length=120)
     date = models.DateField(db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, null=True, blank=True, related_name='holidays')
@@ -275,6 +283,7 @@ class SalaryStructure(BaseUUIDModel):
     Formula: Gross = Basic + HRA + Special + Medical + Conveyance
              Net = Gross - PF - PT - TDS - ESI
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     staff = models.OneToOneField(StaffProfile, on_delete=models.CASCADE, related_name='salary_structure')
     basic_salary = models.DecimalField(max_digits=12, decimal_places=2)
     house_rent_allowance = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
@@ -329,6 +338,7 @@ class PayrollPeriod(BaseUUIDModel):
     Monthly Hospital Payroll Cycle with full audit lifecycle, separation of duties,
     and automatic double-entry General Ledger posting.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='payroll_runs')
     month = models.PositiveIntegerField()  # 1-12
     year = models.PositiveIntegerField()   # e.g. 2026
@@ -373,6 +383,7 @@ class Payslip(BaseUUIDModel):
     """
     Individual Monthly Staff Payslips with earning/deduction line breakdowns.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     payroll_period = models.ForeignKey(PayrollPeriod, on_delete=models.CASCADE, related_name='payslips')
     staff = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='payslips')
     payslip_number = models.CharField(max_length=60, default='', db_index=True)
@@ -426,6 +437,7 @@ class FixedAsset(BaseUUIDModel):
     Hospital Capital Assets Register with warranty, custodian, carrying value,
     and depreciation schedules.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     asset_code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=200)
     category = models.CharField(max_length=30, choices=AssetCategoryEnum.choices)
@@ -476,6 +488,7 @@ class AssetDepreciationSchedule(BaseUUIDModel):
     Periodic Depreciation Logs linked with General Ledger vouchers.
     Debit Account 5060 (Depreciation Expense), Credit Account 1080 (Accumulated Depreciation).
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     asset = models.ForeignKey(FixedAsset, on_delete=models.CASCADE, related_name='depreciation_schedules')
     fiscal_year = models.CharField(max_length=20, default='2026-2027')
     financial_period = models.CharField(max_length=50, default='ANNUAL')
@@ -495,6 +508,7 @@ class EquipmentMaintenanceTask(BaseUUIDModel):
     """
     Biomedical Equipment Maintenance, Breakdowns, Calibrations, and Clinical Safety Clearances.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     MAINTENANCE_TYPES = [
         ('PREVENTIVE', 'Periodic Preventive Maintenance (PPM)'),
         ('BREAKDOWN', 'Corrective / Breakdown Repair'),
@@ -535,6 +549,7 @@ class OperatingTheatreSuite(BaseUUIDModel):
     """
     Hospital Surgical Operating Rooms / Theatres.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='ot_suites')
     name = models.CharField(max_length=100)
     room_number = models.CharField(max_length=30)
@@ -554,6 +569,7 @@ class OperationTheatreBooking(BaseUUIDModel):
     """
     Operation Theatre Procedure Bookings with conflict prevention and team staffing.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     BOOKING_STATUS = [
         ('SCHEDULED', 'Scheduled'),
         ('IN_PROGRESS', 'Procedure in Progress'),
@@ -593,6 +609,7 @@ class ICUObservationRecord(BaseUUIDModel):
     """
     Continuous ICU Vital Signs & Clinical Observations Recording.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='icu_observations')
     bed_identifier = models.CharField(max_length=50)  # e.g. "ICU-Bed-04"
     observation_time = models.DateTimeField(default=timezone.now, db_index=True)
@@ -645,6 +662,7 @@ class Ambulance(BaseUUIDModel):
     """
     Hospital Emergency Ambulance Fleet Registers.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     registration_number = models.CharField(max_length=30, unique=True, db_index=True)
     vehicle_type = models.CharField(max_length=40, choices=AmbulanceType.choices, default=AmbulanceType.ALS)
     status = models.CharField(max_length=30, choices=AmbulanceStatus.choices, default=AmbulanceStatus.AVAILABLE)
@@ -668,6 +686,7 @@ class AmbulanceDispatch(BaseUUIDModel):
     """
     Emergency Dispatch Requests, Trip Tracking, Mileage, and Transfer Records.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     TRIP_STATUS = [
         ('DISPATCHED', 'Dispatched'),
         ('EN_ROUTE_PICKUP', 'En Route to Pickup'),
@@ -733,6 +752,7 @@ class BloodBankStock(BaseUUIDModel):
     Blood Bank Units, Component Segregation, Serological Screening, and Cross-Match Records.
     Strict enforcement: Expired or unverified units can never be reserved or issued.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     bag_barcode = models.CharField(max_length=50, unique=True, db_index=True)
     blood_group = models.CharField(max_length=10, choices=BloodGroup.choices)
     component_type = models.CharField(max_length=30, choices=BloodComponentType.choices, default=BloodComponentType.PRBC)
@@ -784,6 +804,7 @@ class HousekeepingTask(BaseUUIDModel):
     """
     Facility Sanitation, Ward Cleanliness Tasks, and Supervisor Quality Audits.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     task_code = models.CharField(max_length=50, unique=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='housekeeping_tasks')
     floor = models.CharField(max_length=50, default='2nd Floor')
@@ -829,6 +850,7 @@ class BiomedicalWasteRecord(BaseUUIDModel):
     """
     Hospital Biomedical Waste Segregation, Weighing, Storage, and Manifest Handover Tracking.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     manifest_code = models.CharField(max_length=50, unique=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='biomedical_waste_records')
     generating_department = models.ForeignKey(Department, on_delete=models.PROTECT, related_name='waste_records')
@@ -886,6 +908,7 @@ class StaffRequirementRequest(BaseUUIDModel):
     Department Head staffing shortage request to HR Management.
     Workflow: Department Head submits -> HR reviews -> Management approves -> Recruitment initiates.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     URGENCY_LEVELS = [
         ('NORMAL', 'Normal Routine Need'),
         ('HIGH', 'High - Impacting Workload'),
@@ -924,6 +947,7 @@ class JobVacancy(BaseUUIDModel):
     """
     Hospital Open Job Vacancies managed by HR.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     VACANCY_STATUS = [
         ('OPEN', 'Open / Active'),
         ('ON_HOLD', 'On Hold'),
@@ -955,6 +979,7 @@ class JobApplication(BaseUUIDModel):
     """
     Candidate Applications for Job Vacancies.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     APPLICATION_STATUS = [
         ('APPLIED', 'Application Received'),
         ('SHORTLISTED', 'Shortlisted'),
@@ -990,6 +1015,7 @@ class PerformanceAppraisal(BaseUUIDModel):
     Formal Hospital Performance Evaluation Cycle.
     Department Heads provide clinical/operational feedback; HR administers process.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     APPRAISAL_STATUS = [
         ('INITIATED', 'Initiated by HR'),
         ('HOD_REVIEW', 'Awaiting HOD Feedback'),
@@ -1025,6 +1051,7 @@ class TrainingProgram(BaseUUIDModel):
     """
     Hospital Training, Continuing Medical Education (CME), and Compliance Modules.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     CATEGORIES = [
         ('CLINICAL_SAFETY', 'Clinical Protocols & Patient Safety'),
         ('BLS_ACLS', 'BLS / ACLS Resuscitation Certification'),
@@ -1061,6 +1088,7 @@ class EmployeeTrainingEnrollment(BaseUUIDModel):
     """
     Employee Enrollment, Attendance, and Certification for Training Programs.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     program = models.ForeignKey(TrainingProgram, on_delete=models.CASCADE, related_name='enrollments')
     staff = models.ForeignKey(StaffProfile, on_delete=models.CASCADE, related_name='training_enrollments')
     attendance_status = models.CharField(
@@ -1084,6 +1112,7 @@ class EmployeeGrievance(BaseUUIDModel):
     """
     Confidential Employee Grievance & Harassment Redressal Mechanism.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     GRIEVANCE_CATEGORIES = [
         ('WORKPLACE_ENVIRONMENT', 'Workplace Environment & Ergonomics'),
         ('COMPENSATION', 'Salary, Allowances & Benefits'),
@@ -1122,6 +1151,7 @@ class DepartmentOperationalIssue(BaseUUIDModel):
     """
     Department Head Operational Issues, Equipment Breakdowns, and Shortages.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     ISSUE_TYPES = [
         ('STAFFING_SHORTAGE', 'Critical Staffing Shortage'),
         ('EQUIPMENT_FAILURE', 'Medical Device / Analyzer Breakdown'),

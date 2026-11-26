@@ -2,6 +2,7 @@ import uuid
 import datetime
 import logging
 from django.db import transaction
+from django.db.models import Q
 from django.conf import settings
 from rest_framework import status
 from rest_framework.views import APIView
@@ -16,10 +17,13 @@ from apps.authentication.models import (
     Role,
     RoleEnum,
     UserProfile,
+    HospitalMembership,
+    MembershipStatus,
     StaffProfile,
     PatientProfile,
     StaffStatus,
 )
+from apps.core.tenant_queryset import validate_branch_belongs_to_tenant
 from apps.authentication.permissions import IsStaffMember, IsSuperAdmin, HasRole, resolve_user_profile
 from apps.authentication.rbac_matrix import (
     ROLE_MODULE_ACTIONS,
@@ -66,21 +70,93 @@ class CurrentUserView(APIView):
                 'message': 'Profile has not been initialized in HMS. Complete profile initialization.',
             }, status=status.HTTP_200_OK)
 
-        role_name = user_profile.role.name
+        from apps.core.tenant_middleware import (
+            get_user_active_memberships,
+            resolve_active_tenant_for_request,
+        )
+
+        # Resolve active tenant & membership cleanly (do not raise on suspended so UI can show status)
+        try:
+            active_hospital = resolve_active_tenant_for_request(request, require_active_hospital=False)
+        except Exception:
+            active_hospital = None
+
+        memberships = get_user_active_memberships(user_profile)
+        active_membership = getattr(request, 'active_membership', None)
+
+        # Effective role comes from the active hospital membership when present
+        effective_role_obj = active_membership.role if (active_membership and active_membership.role) else user_profile.role
+        role_name = effective_role_obj.name if effective_role_obj else user_profile.role.name
+
+        memberships_payload = []
+        for m in memberships:
+            plan = getattr(m.hospital, 'subscription_plan', None)
+            memberships_payload.append({
+                'id': str(m.id),
+                'hospital_id': str(m.hospital_id),
+                'hospital_name': m.hospital.name,
+                'hospital_code': m.hospital.code,
+                'hospital_status': m.hospital.status,
+                'hospital_logo': m.hospital.logo_url,
+                'role': m.role.name,
+                'role_display': m.role.display_name,
+                'branch_id': str(m.branch_id) if m.branch_id else None,
+                'branch_name': m.branch.name if m.branch else None,
+                'department_id': str(m.department_id) if m.department_id else None,
+                'department_name': m.department.name if m.department else None,
+                'employee_id': m.employee_id,
+                'membership_status': m.membership_status,
+                'is_primary': m.is_primary,
+                'plan_code': plan.code if plan else None,
+                'enabled_modules': plan.enabled_modules if plan else ['*'],
+            })
+
+        requested_hospital_header = request.headers.get('X-Hospital-ID') or request.META.get('HTTP_X_HOSPITAL_ID')
+        requires_hospital_selection = (
+            role_name != RoleEnum.PLATFORM_SUPER_ADMIN
+            and len(memberships_payload) > 1
+            and not requested_hospital_header
+        )
+
         data = {
             'is_initialized': True,
             'user': UserProfileSerializer(user_profile).data,
             'role': role_name,
-            'permissions': [p.code for p in user_profile.role.permissions.all()],
+            'is_platform_super_admin': role_name == RoleEnum.PLATFORM_SUPER_ADMIN,
+            'permissions': [p.code for p in effective_role_obj.permissions.all()] if effective_role_obj else [],
             'module_permissions': ROLE_MODULE_ACTIONS.get(role_name, {}),
             'data_scope': get_role_data_scope(role_name),
             'is_read_only': role_name in STRICT_READ_ONLY_ROLES,
+            'memberships': memberships_payload,
+            'requires_hospital_selection': requires_hospital_selection,
+            'active_hospital': (
+                {
+                    'id': str(active_hospital.id),
+                    'name': active_hospital.name,
+                    'code': active_hospital.code,
+                    'status': active_hospital.status,
+                    'hospital_type': active_hospital.hospital_type,
+                    'logo_url': active_hospital.logo_url,
+                    'currency': active_hospital.currency,
+                    'timezone': active_hospital.timezone,
+                    'onboarding_completed': active_hospital.onboarding_completed,
+                }
+                if active_hospital else None
+            ),
+            'active_membership_id': str(active_membership.id) if active_membership else None,
             'claims': claims,
         }
 
         # Attach Staff or Patient profile if available
         if hasattr(user_profile, 'staff_profile'):
-            data['staff_profile'] = StaffProfileSerializer(user_profile.staff_profile).data
+            staff_data = StaffProfileSerializer(user_profile.staff_profile).data
+            if active_membership and active_membership.branch_id:
+                staff_data['branch'] = str(active_membership.branch_id)
+                staff_data['branch_id'] = str(active_membership.branch_id)
+                staff_data['branch_name'] = active_membership.branch.name
+            if active_membership and active_membership.hospital_id:
+                staff_data['hospital'] = str(active_membership.hospital_id)
+            data['staff_profile'] = staff_data
         elif hasattr(user_profile, 'patient_profile'):
             data['patient_profile'] = PatientProfileSerializer(user_profile.patient_profile).data
 
@@ -97,6 +173,77 @@ class CurrentUserView(APIView):
             staff.save(update_fields=['is_on_duty', 'updated_at'])
 
         return self.get(request)
+
+
+class SwitchHospitalView(APIView):
+    """
+    Validates that the authenticated user holds an ACTIVE membership in the target hospital
+    and returns the updated tenant session context (role, permissions, branch, hospital).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from apps.authentication.models import HospitalMembership, MembershipStatus, SecurityAuditEvent, SecurityEventType
+        from apps.core.models import HospitalStatus
+
+        hospital_id = request.data.get('hospital_id')
+        if not hospital_id:
+            return Response({'error': 'hospital_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        user_profile = resolve_user_profile(request)
+        if not user_profile:
+            return Response({'error': 'User profile not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        membership = (
+            HospitalMembership.objects.select_related('hospital', 'role', 'branch', 'department')
+            .prefetch_related('role__permissions')
+            .filter(
+                user_profile=user_profile,
+                hospital_id=hospital_id,
+                membership_status=MembershipStatus.ACTIVE,
+            )
+            .first()
+        )
+        if not membership:
+            SecurityAuditEvent.objects.create(
+                event_type=SecurityEventType.UNAUTHORIZED_ACCESS_ATTEMPT,
+                actor_email=user_profile.email,
+                actor_user_id=user_profile.supabase_user_id,
+                ip_address=request.META.get('REMOTE_ADDR', '')[:50],
+                details={'action': 'switch_hospital', 'attempted_hospital_id': str(hospital_id)},
+            )
+            return Response(
+                {'error': 'Access Denied: You do not have an active membership in this hospital.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if membership.hospital.status in (HospitalStatus.SUSPENDED, HospitalStatus.INACTIVE) or not membership.hospital.is_active:
+            return Response(
+                {'error': f"Hospital '{membership.hospital.name}' is currently {membership.hospital.status.lower()}."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        role_name = membership.role.name
+        return Response({
+            'status': 'switched',
+            'active_hospital': {
+                'id': str(membership.hospital_id),
+                'name': membership.hospital.name,
+                'code': membership.hospital.code,
+                'status': membership.hospital.status,
+                'currency': membership.hospital.currency,
+                'timezone': membership.hospital.timezone,
+            },
+            'active_membership_id': str(membership.id),
+            'role': role_name,
+            'role_display': membership.role.display_name,
+            'branch_id': str(membership.branch_id) if membership.branch_id else None,
+            'branch_name': membership.branch.name if membership.branch else None,
+            'permissions': [p.code for p in membership.role.permissions.all()],
+            'module_permissions': ROLE_MODULE_ACTIONS.get(role_name, {}),
+            'data_scope': get_role_data_scope(role_name),
+            'is_read_only': role_name in STRICT_READ_ONLY_ROLES,
+        }, status=status.HTTP_200_OK)
 
 
 class PatientProfileInitView(APIView):
@@ -224,12 +371,20 @@ class StaffProvisioningView(APIView):
     )
     @transaction.atomic
     def post(self, request):
-        # 1. Authorization check: Strictly Super Admin or HR Manager ONLY.
+        # 1. Authorization check: Strictly Super Admin, Platform Super Admin, or HR Manager ONLY.
         # Branch Manager / Hospital Admin are strictly forbidden from creating staff accounts.
         requester_profile = resolve_user_profile(request)
-        is_authorized = request.user.is_superuser or (
-            requester_profile and requester_profile.role and requester_profile.role.name in [RoleEnum.SUPER_ADMIN, RoleEnum.HR_MANAGER]
+        active_membership = getattr(request, 'active_membership', None)
+        effective_role_name = (
+            active_membership.role.name
+            if (active_membership and active_membership.role)
+            else (requester_profile.role.name if (requester_profile and requester_profile.role) else None)
         )
+        is_authorized = request.user.is_superuser or effective_role_name in [
+            RoleEnum.PLATFORM_SUPER_ADMIN,
+            RoleEnum.SUPER_ADMIN,
+            RoleEnum.HR_MANAGER,
+        ]
 
         if not is_authorized:
             ActivityLogService.record(
@@ -256,8 +411,26 @@ class StaffProvisioningView(APIView):
         branch_id = data['branch_id']
         dept_id = data.get('department_id')
 
+        branch = Branch.objects.select_related('hospital').get(id=branch_id)
+
+        # Enforce multi-hospital tenant boundary: cannot provision staff into another hospital's branch
+        active_hospital_id = getattr(request, 'active_hospital_id', None)
+        if active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
+            if str(branch.hospital_id) != str(active_hospital_id):
+                return Response(
+                    {'detail': 'Access Denied (Cross-Tenant Violation): You can only provision staff into branches belonging to your own hospital.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+        department = Department.objects.get(id=dept_id) if dept_id else None
+        if department and department.hospital_id and str(department.hospital_id) != str(branch.hospital_id):
+            return Response(
+                {'detail': 'Selected department does not belong to the target hospital.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         # Enforce HR Manager role assignment restrictions & branch scoping
-        if not request.user.is_superuser and requester_profile and requester_profile.role.name == RoleEnum.HR_MANAGER:
+        if not request.user.is_superuser and effective_role_name == RoleEnum.HR_MANAGER:
             if role_name not in HR_ASSIGNABLE_ROLES:
                 ActivityLogService.record(
                     action='PRIVILEGE_ESCALATION_DENIED',
@@ -272,23 +445,88 @@ class StaffProvisioningView(APIView):
                     {'detail': f"HR Managers can only assign approved operational roles and cannot assign '{role_name}'."},
                     status=status.HTTP_403_FORBIDDEN
                 )
-            hr_staff = getattr(requester_profile, 'staff_profile', None)
-            if hr_staff and hr_staff.branch_id and str(branch_id) != str(hr_staff.branch_id):
+            hr_branch_id = (
+                active_membership.branch_id
+                if (active_membership and active_membership.branch_id)
+                else getattr(getattr(requester_profile, 'staff_profile', None), 'branch_id', None)
+            )
+            if hr_branch_id and str(branch_id) != str(hr_branch_id):
                 return Response(
                     {'detail': 'HR Managers can only provision staff within their assigned hospital branch.'},
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-        # Check if staff with this email already exists
-        if UserProfile.objects.filter(email=email).exists():
-            return Response(
-                {'email': ['A user with this email address already exists.']},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        branch = Branch.objects.get(id=branch_id)
-        department = Department.objects.get(id=dept_id) if dept_id else None
         role = Role.objects.get(name=role_name)
+
+        # Generate employee ID: e.g. EMP-DOC-2026-0042
+        prefix = 'DOC' if role.name == RoleEnum.DOCTOR else 'NUR' if role.name == RoleEnum.NURSE else 'STF'
+        year = datetime.date.today().year
+        count = StaffProfile.objects.count() + HospitalMembership.objects.count() + 1
+        employee_id = f"EMP-{prefix}-{year}-{count:04d}"
+        while (
+            StaffProfile.objects.filter(employee_id=employee_id).exists()
+            or HospitalMembership.objects.filter(employee_id=employee_id).exists()
+        ):
+            count += 1
+            employee_id = f"EMP-{prefix}-{year}-{count:04d}"
+
+        # Multi-Hospital Staff Support: if this user already works at another hospital,
+        # attach an independent HospitalMembership for this hospital instead of rejecting!
+        existing_user = UserProfile.objects.filter(email=email).first()
+        if existing_user:
+            if HospitalMembership.objects.filter(user_profile=existing_user, hospital=branch.hospital).exists():
+                return Response(
+                    {'email': [f'A staff member with this email already belongs to {branch.hospital.name}.']},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            membership = HospitalMembership.objects.create(
+                hospital=branch.hospital,
+                user_profile=existing_user,
+                role=role,
+                branch=branch,
+                department=department,
+                employee_id=employee_id,
+                membership_status=MembershipStatus.ACTIVE,
+                is_primary=False,
+            )
+            staff_profile = getattr(existing_user, 'staff_profile', None)
+            if not staff_profile:
+                staff_profile = StaffProfile.objects.create(
+                    user_profile=existing_user,
+                    hospital=branch.hospital,
+                    branch=branch,
+                    department=department,
+                    employee_id=employee_id,
+                    designation=data['designation'],
+                    specialization=data.get('specialization', ''),
+                    medical_license_number=data.get('medical_license_number', ''),
+                    qualification=data.get('qualification', ''),
+                    consultation_fee=data.get('consultation_fee', 0.00),
+                    status=StaffStatus.ACTIVE,
+                    is_on_duty=True,
+                    joining_date=datetime.date.today(),
+                )
+            ActivityLogService.record(
+                action='STAFF_MEMBERSHIP_ADDED',
+                entity_type='HospitalMembership',
+                entity_id=str(membership.id),
+                module='USERS_ROLES',
+                request=request,
+                user_profile=requester_profile,
+                branch=branch,
+                new_values={
+                    'employee_id': employee_id,
+                    'email': email,
+                    'hospital': branch.hospital.name,
+                    'role': role.name,
+                    'branch': branch.name,
+                },
+                description=f"Added existing staff account ({email}) to {branch.hospital.name} as {role.display_name} in {branch.name}.",
+            )
+            payload = StaffProfileSerializer(staff_profile).data
+            payload['membership_id'] = str(membership.id)
+            payload['multi_hospital_linked'] = True
+            return Response(payload, status=status.HTTP_201_CREATED)
 
         # 3. Provision Identity in Supabase Auth (or generate deterministic test UUID)
         supabase_uid = None
@@ -324,16 +562,7 @@ class StaffProvisioningView(APIView):
             is_active=True,
         )
 
-        # 5. Generate employee ID: e.g. EMP-DOC-0042
-        prefix = 'DOC' if role.name == RoleEnum.DOCTOR else 'NUR' if role.name == RoleEnum.NURSE else 'STF'
-        year = datetime.date.today().year
-        count = StaffProfile.objects.count() + 1
-        employee_id = f"EMP-{prefix}-{year}-{count:04d}"
-        while StaffProfile.objects.filter(employee_id=employee_id).exists():
-            count += 1
-            employee_id = f"EMP-{prefix}-{year}-{count:04d}"
-
-        # 6. Create StaffProfile
+        # 5. Create StaffProfile
         staff_profile = StaffProfile.objects.create(
             user_profile=user_profile,
             hospital=branch.hospital,
@@ -348,6 +577,18 @@ class StaffProvisioningView(APIView):
             status=StaffStatus.ACTIVE,
             is_on_duty=True,
             joining_date=datetime.date.today(),
+        )
+
+        # 6. Create Primary HospitalMembership binding this staff account to the hospital
+        HospitalMembership.objects.create(
+            hospital=branch.hospital,
+            user_profile=user_profile,
+            role=role,
+            branch=branch,
+            department=department,
+            employee_id=employee_id,
+            membership_status=MembershipStatus.ACTIVE,
+            is_primary=True,
         )
 
         # 7. Record Audit Event via ActivityLogService
@@ -391,20 +632,55 @@ class StaffDirectoryView(APIView):
             status=StaffStatus.ACTIVE,
             user_profile__is_active=True
         ).select_related(
-            'user_profile', 'user_profile__role', 'branch', 'department'
+            'user_profile', 'user_profile__role', 'hospital', 'branch', 'department'
         )
+
+        # Enforce strict multi-hospital tenant scoping: only show staff belonging to the active hospital
+        active_hospital_id = getattr(request, 'active_hospital_id', None)
+        if active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
+            qs = qs.filter(
+                Q(hospital_id=active_hospital_id) |
+                Q(
+                    user_profile__hospital_memberships__hospital_id=active_hospital_id,
+                    user_profile__hospital_memberships__membership_status=MembershipStatus.ACTIVE,
+                )
+            ).distinct()
 
         branch_id = request.query_params.get('branch_id')
         if branch_id:
-            qs = qs.filter(branch_id=branch_id)
+            validate_branch_belongs_to_tenant(branch_id, request)
+            if active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
+                qs = qs.filter(
+                    Q(branch_id=branch_id) |
+                    Q(
+                        user_profile__hospital_memberships__hospital_id=active_hospital_id,
+                        user_profile__hospital_memberships__branch_id=branch_id,
+                        user_profile__hospital_memberships__membership_status=MembershipStatus.ACTIVE,
+                    )
+                ).distinct()
+            else:
+                qs = qs.filter(branch_id=branch_id)
 
         department_id = request.query_params.get('department_id')
         if department_id:
-            qs = qs.filter(department_id=department_id)
+            qs = qs.filter(
+                Q(department_id=department_id) |
+                Q(user_profile__hospital_memberships__department_id=department_id)
+            ).distinct()
 
         role = request.query_params.get('role')
         if role:
-            qs = qs.filter(user_profile__role__name=role)
+            if active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
+                qs = qs.filter(
+                    Q(user_profile__role__name=role, hospital_id=active_hospital_id) |
+                    Q(
+                        user_profile__hospital_memberships__hospital_id=active_hospital_id,
+                        user_profile__hospital_memberships__role__name=role,
+                        user_profile__hospital_memberships__membership_status=MembershipStatus.ACTIVE,
+                    )
+                ).distinct()
+            else:
+                qs = qs.filter(user_profile__role__name=role)
 
         serializer = StaffProfileSerializer(qs, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)

@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import React, { useState, useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   BarChart3,
   Download,
@@ -44,17 +45,21 @@ import { Badge } from '../../components/common/Badge';
 import { AlertBanner } from '../../components/common/AlertBanner';
 import { Modal } from '../../components/common/Modal';
 import { parseApiError } from '../../utils/errorHandler';
+import { OpdCensusAnalytics } from '../../components/analytics/OpdCensusAnalytics';
+import { Dhis2ReportingPanel } from '../../components/analytics/Dhis2ReportingPanel';
 
 type DashboardTab = 
   | 'ADMIN'
+  | 'OPD_CENSUS'
+  | 'DHIS2'
   | 'CLINICAL'
+  | 'FINANCE'
   | 'PHARMACY'
   | 'DIAGNOSTICS'
   | 'RADIOLOGY'
   | 'INVENTORY'
   | 'BILLING'
   | 'ACCOUNTING'
-  | 'FINANCE'
   | 'INVESTMENTS';
 
 export const ReportsPage: React.FC = () => {
@@ -69,8 +74,12 @@ export const ReportsPage: React.FC = () => {
   const [toDate, setToDate] = useState<string>('');
   const [departmentId, setDepartmentId] = useState<string>('');
 
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab') as DashboardTab | null;
+
   // Active Tab
   const [activeTab, setActiveTab] = useState<DashboardTab>(() => {
+    if (urlTab) return urlTab;
     if (role === 'RADIOLOGY_TECHNICIAN') return 'RADIOLOGY';
     if (role === 'LAB_TECHNICIAN') return 'DIAGNOSTICS';
     if (role === 'DOCTOR' || role === 'NURSE') return 'CLINICAL';
@@ -137,6 +146,8 @@ export const ReportsPage: React.FC = () => {
 
     if (isSuper) {
       tabs.push({ key: 'ADMIN', label: 'Executive Admin', icon: Landmark });
+      tabs.push({ key: 'OPD_CENSUS', label: 'OPD Census & Analytics', icon: Activity });
+      tabs.push({ key: 'DHIS2', label: 'DHIS2 Public Health', icon: ShieldCheck });
       tabs.push({ key: 'FINANCE', label: 'Finance & Treasury', icon: DollarSign });
       tabs.push({ key: 'CLINICAL', label: 'Clinical & IPD', icon: Stethoscope });
       tabs.push({ key: 'PHARMACY', label: 'Pharmacy Formulary', icon: Pill });
@@ -178,9 +189,12 @@ export const ReportsPage: React.FC = () => {
       tabs.push({ key: 'INVESTMENTS', label: 'Investments', icon: Briefcase });
       tabs.push({ key: 'BILLING', label: 'Billing & Cashier', icon: CreditCard });
     } else {
-      // Default fallback
-      tabs.push({ key: 'ADMIN', label: 'Overview', icon: Landmark });
-      tabs.push({ key: 'CLINICAL', label: 'Clinical', icon: Stethoscope });
+      // Default fallback (e.g. BRANCH_MANAGER)
+      tabs.push({ key: 'ADMIN', label: 'Executive Overview', icon: Landmark });
+      tabs.push({ key: 'OPD_CENSUS', label: 'OPD Census & Analytics', icon: Activity });
+      tabs.push({ key: 'DHIS2', label: 'DHIS2 Public Health', icon: ShieldCheck });
+      tabs.push({ key: 'CLINICAL', label: 'Clinical & IPD', icon: Stethoscope });
+      tabs.push({ key: 'FINANCE', label: 'Finance & Treasury', icon: DollarSign });
     }
 
     return tabs;
@@ -195,6 +209,11 @@ export const ReportsPage: React.FC = () => {
 
   // Load Dashboard Data for the current active tab
   const loadDashboardData = async () => {
+    if (activeTab === 'OPD_CENSUS' || activeTab === 'DHIS2') {
+      setLoading(false);
+      return;
+    }
+
     if (accessibleTabs.length > 0 && !accessibleTabs.some(t => t.key === activeTab)) {
       return;
     }
@@ -537,7 +556,7 @@ export const ReportsPage: React.FC = () => {
       )}
 
       {/* Loading Skeleton */}
-      {loading && (
+      {loading && activeTab !== 'OPD_CENSUS' && activeTab !== 'DHIS2' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 animate-pulse">
           {[...Array(8)].map((_, i) => (
             <div key={i} className="h-32 bg-white border border-slate-200 shadow-sm rounded-2xl p-5 space-y-3">
@@ -548,6 +567,18 @@ export const ReportsPage: React.FC = () => {
           ))}
         </div>
       )}
+
+      {/* TAB: OPD CENSUS & CONSULTATION REVENUE ANALYTICS */}
+      {activeTab === 'OPD_CENSUS' && (
+        <OpdCensusAnalytics
+          branchId={selectedBranchId}
+          showBranchSelector={canSelectBranch}
+          showHeader={true}
+        />
+      )}
+
+      {/* TAB: DHIS2 PUBLIC HEALTH AGGREGATE REPORTING */}
+      {activeTab === 'DHIS2' && <Dhis2ReportingPanel />}
 
       {/* TAB 1: HOSPITAL ADMINISTRATION DASHBOARD (Executive) */}
       {!loading && activeTab === 'ADMIN' && adminData && (

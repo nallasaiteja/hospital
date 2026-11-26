@@ -57,6 +57,15 @@ import { BranchManagerDashboard } from './pages/staff/BranchManagerDashboard'; /
 import { HRDashboardPage } from './pages/staff/HRDashboardPage'; // Dedicated HR Management Command Center (13 Modules)
 import { DepartmentHeadDashboardPage } from './pages/staff/DepartmentHeadDashboardPage'; // Dedicated Department Head Operations Hub (12 Modules)
 import { HospitalPricingTariffPage } from './pages/staff/HospitalPricingTariffPage'; // Centralized Hospital Pricing & Tariff Management
+import { HospitalRegisterPage } from './pages/saas/HospitalRegisterPage';
+import { HospitalSelectPage } from './pages/saas/HospitalSelectPage';
+import { PlatformAdminDashboardPage } from './pages/saas/PlatformAdminDashboardPage';
+import { HospitalSettingsOnboardingPage } from './pages/saas/HospitalSettingsOnboardingPage';
+import { MeruguLandingPage } from './pages/saas/MeruguLandingPage';
+import { HospitalPortalPage } from './pages/saas/HospitalPortalPage';
+import { RequestDemoPage } from './pages/saas/RequestDemoPage';
+import { DemoRequestsInboxPage } from './pages/saas/DemoRequestsInboxPage';
+import { AbdmHubPage } from './pages/staff/AbdmHubPage';
 
 export const App: React.FC = () => {
   return (
@@ -66,7 +75,11 @@ export const App: React.FC = () => {
           <ErrorBoundary>
             <Routes>
             {/* Public Entry Points */}
-            <Route path="/" element={<LandingPage />} />
+            <Route path="/" element={<MeruguLandingPage />} />
+            <Route path="/request-demo" element={<RequestDemoPage />} />
+            <Route path="/h/:hospitalCode" element={<HospitalPortalPage />} />
+            <Route path="/hospital/:hospitalCode" element={<HospitalPortalPage />} />
+            <Route path="/showcase" element={<LandingPage />} />
             <Route path="/careers" element={<CareersPage />} />
             <Route path="/lounge-tv" element={<LoungeTVPage />} />
             <Route path="/opd-display" element={<LoungeTVPage />} />
@@ -74,6 +87,23 @@ export const App: React.FC = () => {
             <Route path="/patient/register" element={<PatientRegisterPage />} />
             <Route path="/staff/login" element={<StaffLoginPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/register-hospital" element={<HospitalRegisterPage />} />
+            <Route
+              path="/select-hospital"
+              element={
+                <ProtectedRoute>
+                  <HospitalSelectPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/platform-admin"
+              element={
+                <ProtectedRoute>
+                  <PlatformAdminDashboardPage />
+                </ProtectedRoute>
+              }
+            />
 
             {/* Patient Portal Routes (Module 24: Guarded & Isolated) */}
             <Route
@@ -106,6 +136,8 @@ export const App: React.FC = () => {
               {/* Dedicated Branch Manager Command Center (14 Specific Sections) */}
               <Route path="branch-manager" element={<BranchManagerDashboard />} />
               <Route path="branch-manager/:tab" element={<BranchManagerDashboard />} />
+              <Route path="hospital-settings" element={<HospitalSettingsOnboardingPage />} />
+              <Route path="demo-requests" element={<DemoRequestsInboxPage />} />
 
               {/* 1. Dashboard */}
               <Route path="dashboard" element={<StaffDashboard />} />
@@ -113,6 +145,7 @@ export const App: React.FC = () => {
               {/* 2. Patient Management */}
               <Route path="patients" element={<PatientsPage />} />
               <Route path="patients/:id" element={<PatientDetailPage />} />
+              <Route path="abdm" element={<AbdmHubPage />} />
 
               {/* 3. OPD & Appointments */}
               <Route path="appointments" element={<AppointmentsPage />} />

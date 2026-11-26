@@ -117,6 +117,19 @@ export const PatientLoginPage: React.FC = () => {
         </div>
 
         <div className="p-5 sm:p-8 rounded-2xl bg-white border border-slate-200 shadow-xl">
+          {/* Portal Switcher: Staff vs Patient */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200 mb-6">
+            <Link
+              to="/staff/login"
+              className="py-2 px-3 rounded-lg text-slate-600 hover:text-slate-900 font-semibold text-xs text-center transition"
+            >
+              Hospital Staff Portal
+            </Link>
+            <div className="py-2 px-3 rounded-lg bg-white text-slate-900 font-bold text-xs text-center shadow-xs">
+              Patient Portal
+            </div>
+          </div>
+
           <div className="text-center mb-8">
             <div className="w-12 h-12 rounded-xl bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center mx-auto mb-4 shadow-sm">
               <UserCheck className="w-6 h-6" />

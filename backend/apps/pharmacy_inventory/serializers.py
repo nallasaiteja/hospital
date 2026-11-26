@@ -328,6 +328,7 @@ class SupplierQuotationSerializer(serializers.ModelSerializer):
 class ComparativeStatementSerializer(serializers.ModelSerializer):
     requisition_number = serializers.CharField(source='requisition.requisition_number', read_only=True)
     procurement_category = serializers.CharField(source='requisition.procurement_category', read_only=True)
+    requesting_location = serializers.CharField(source='requisition.requesting_location', read_only=True)
     prepared_by_name = serializers.CharField(source='prepared_by.user_profile.full_name', read_only=True)
     approved_by_name = serializers.CharField(source='approved_by.user_profile.full_name', read_only=True)
     selected_quotation_number = serializers.CharField(source='selected_quotation.quotation_number', read_only=True)

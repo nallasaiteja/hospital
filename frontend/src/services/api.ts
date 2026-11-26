@@ -41,7 +41,7 @@ const api = axios.create({
   timeout: 60000, // 60s to allow Render free tier container cold start
 });
 
-// Request interceptor: Attach Supabase JWT Bearer token if session exists
+// Request interceptor: Attach Supabase JWT Bearer token & verified active Hospital tenant header
 api.interceptors.request.use(
   async (config) => {
     try {
@@ -49,6 +49,12 @@ api.interceptors.request.use(
       const token = data.session?.access_token;
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
+      }
+      if (typeof window !== 'undefined') {
+        const activeHospitalId = localStorage.getItem('hms_active_hospital_id');
+        if (activeHospitalId) {
+          config.headers['X-Hospital-ID'] = activeHospitalId;
+        }
       }
     } catch (err) {
       console.warn('Failed to attach Supabase session token to request:', err);
@@ -85,14 +91,51 @@ api.interceptors.response.use(
 
 // --- Auth & Identity Service Methods ---
 
+export interface HospitalMembershipSummary {
+  id: string;
+  hospital_id: string;
+  hospital_name: string;
+  hospital_code: string;
+  hospital_status: string;
+  hospital_logo?: string;
+  role: string;
+  role_display: string;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  department_id?: string | null;
+  department_name?: string | null;
+  employee_id?: string;
+  membership_status: string;
+  is_primary: boolean;
+  plan_code?: string | null;
+  enabled_modules?: string[];
+}
+
+export interface ActiveHospitalSummary {
+  id: string;
+  name: string;
+  code: string;
+  status: string;
+  hospital_type?: string;
+  logo_url?: string;
+  currency?: string;
+  timezone?: string;
+  onboarding_completed?: boolean;
+}
+
 export interface CurrentUserResponse {
   is_initialized: boolean;
   user?: UserProfile;
   role?: string;
+  is_platform_super_admin?: boolean;
   permissions?: string[];
   module_permissions?: Record<string, string[]>;
   data_scope?: string;
   is_read_only?: boolean;
+  memberships?: HospitalMembershipSummary[];
+  requires_hospital_selection?: boolean;
+  active_hospital?: ActiveHospitalSummary | null;
+  active_membership_id?: string | null;
   staff_profile?: StaffProfile;
   patient_profile?: PatientProfile;
   message?: string;
@@ -104,6 +147,14 @@ export const authService = {
    */
   async getCurrentUser(): Promise<CurrentUserResponse> {
     const res = await api.get<CurrentUserResponse>('/auth/me/');
+    return res.data;
+  },
+
+  /**
+   * Validate and switch active hospital tenant membership server-side.
+   */
+  async switchHospital(hospitalId: string): Promise<any> {
+    const res = await api.post('/auth/switch-hospital/', { hospital_id: hospitalId });
     return res.data;
   },
 
@@ -1439,6 +1490,9 @@ export const reportsDashboardService = {
 
   getInvestmentsDashboard: (params?: DashboardFilterParams) =>
     api.get('/dashboards-reports/investments/', { params }).then(r => r.data),
+
+  getOpdCensusAnalytics: (params?: { branch_id?: string; from_date?: string; to_date?: string }) =>
+    api.get('/dashboards-reports/opd-census/', { params }).then(r => r.data),
 
   getDrillDownRecords: (params: DrillDownParams) =>
     api.get('/dashboards-reports/drill-down/', { params }).then(r => r.data),

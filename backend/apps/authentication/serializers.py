@@ -60,6 +60,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
 
 class StaffProfileSerializer(serializers.ModelSerializer):
     user_profile = UserProfileSerializer(read_only=True)
+    hospital_name = serializers.CharField(source='hospital.name', read_only=True, default=None)
+    hospital_code = serializers.CharField(source='hospital.code', read_only=True, default=None)
     branch_name = serializers.CharField(source='branch.name', read_only=True)
     department_name = serializers.CharField(source='department.name', read_only=True, default=None)
 
@@ -69,6 +71,9 @@ class StaffProfileSerializer(serializers.ModelSerializer):
             'id',
             'employee_id',
             'user_profile',
+            'hospital',
+            'hospital_name',
+            'hospital_code',
             'branch',
             'branch_name',
             'department',

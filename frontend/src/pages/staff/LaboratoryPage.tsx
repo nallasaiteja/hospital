@@ -30,6 +30,7 @@ import { diagnosticsService, clinicalService, authService } from '../../services
 import { parseApiError } from '../../utils/errorHandler';
 import { StatCard } from '../../components/common/StatCard';
 import { Badge } from '../../components/common/Badge';
+import { DiagnosticPaymentBadge } from '../../components/common/DiagnosticPaymentBadge';
 import { Modal } from '../../components/common/Modal';
 import { Select } from '../../components/common/Select';
 import { Input } from '../../components/common/Input';
@@ -737,11 +738,10 @@ export const LaboratoryPage: React.FC = () => {
           <button
             key={tab.key}
             onClick={() => setActiveTab(tab.key as any)}
-            className={`px-4 py-2.5 border-b-2 font-semibold transition whitespace-nowrap ${
-              activeTab === tab.key
+            className={`px-4 py-2.5 border-b-2 font-semibold transition whitespace-nowrap ${activeTab === tab.key
                 ? 'border-teal-600 text-teal-800 bg-teal-50/70 rounded-t-lg'
                 : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
-            }`}
+              }`}
           >
             {tab.label}
           </button>
@@ -774,6 +774,7 @@ export const LaboratoryPage: React.FC = () => {
                   <th className="py-3 px-4">Order #</th>
                   <th className="py-3 px-4">Patient (MRN)</th>
                   <th className="py-3 px-4">Encounter</th>
+                  <th className="py-3 px-4">Payment</th>
                   <th className="py-3 px-4">Doctor</th>
                   <th className="py-3 px-4">Priority</th>
                   <th className="py-3 px-4">Status</th>
@@ -784,7 +785,7 @@ export const LaboratoryPage: React.FC = () => {
               <tbody className="divide-y divide-slate-800/60">
                 {filteredOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-500">
+                    <td colSpan={9} className="py-8 text-center text-slate-500">
                       No investigation orders found matching criteria.
                     </td>
                   </tr>
@@ -808,6 +809,12 @@ export const LaboratoryPage: React.FC = () => {
                       <td className="py-3 px-4">
                         <Badge variant="neutral">{ord.encounter_type}</Badge>
                       </td>
+                      <td className="py-3 px-4">
+                        <DiagnosticPaymentBadge
+                          paymentSummary={ord.payment_summary}
+                          encounterType={ord.encounter_type}
+                        />
+                      </td>
                       <td className="py-3 px-4 text-slate-300">
                         Dr. {ord.doctor?.user_profile?.last_name || 'Staff'}
                       </td>
@@ -817,8 +824,8 @@ export const LaboratoryPage: React.FC = () => {
                             ord.priority === 'STAT'
                               ? 'danger'
                               : ord.priority === 'URGENT'
-                              ? 'warning'
-                              : 'neutral'
+                                ? 'warning'
+                                : 'neutral'
                           }
                         >
                           {ord.priority}
@@ -830,10 +837,10 @@ export const LaboratoryPage: React.FC = () => {
                             ord.status === 'RELEASED'
                               ? 'success'
                               : ord.status === 'APPROVED'
-                              ? 'info'
-                              : ord.status === 'CANCELLED'
-                              ? 'danger'
-                              : 'warning'
+                                ? 'info'
+                                : ord.status === 'CANCELLED'
+                                  ? 'danger'
+                                  : 'warning'
                           }
                         >
                           {ord.status}
@@ -964,8 +971,8 @@ export const LaboratoryPage: React.FC = () => {
                             itm.abnormal_flag?.includes('CRITICAL')
                               ? 'danger'
                               : itm.abnormal_flag?.includes('ABNORMAL')
-                              ? 'warning'
-                              : 'success'
+                                ? 'warning'
+                                : 'success'
                           }
                         >
                           {itm.abnormal_flag}
@@ -1513,16 +1520,36 @@ export const LaboratoryPage: React.FC = () => {
           title={`Sample Collection — Order ${selectedOrder?.order_number}`}
         >
           <form onSubmit={handleCollectSample} className="space-y-4">
-            <div className="p-3 bg-slate-950 rounded-lg text-xs space-y-1 text-slate-300 border border-slate-800">
-              <div>
-                <span className="text-slate-500">Patient:</span>{' '}
-                <strong className="text-slate-100">{selectedOrder?.patient?.user_profile?.full_name}</strong>
+            <div className="p-3 bg-slate-950 rounded-lg text-xs space-y-1.5 text-slate-300 border border-slate-800">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-slate-500">Patient:</span>{' '}
+                  <strong className="text-slate-100">{selectedOrder?.patient_name || selectedOrder?.patient?.user_profile?.full_name}</strong>
+                </div>
+                <DiagnosticPaymentBadge
+                  paymentSummary={selectedOrder?.payment_summary}
+                  encounterType={selectedOrder?.encounter_type}
+                />
               </div>
               <div>
                 <span className="text-slate-500">Tests:</span>{' '}
                 {selectedOrder?.items?.map((it: any) => it.test?.name).join(', ')}
               </div>
             </div>
+
+            {selectedOrder?.payment_summary && !selectedOrder.payment_summary.is_cleared && (
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <strong className="block">Billing Notice — {selectedOrder.payment_summary.label}</strong>
+                  <span>
+                    This outpatient order has an unpaid diagnostic invoice
+                    {selectedOrder.payment_summary.invoice_number ? ` (${selectedOrder.payment_summary.invoice_number})` : ''}.
+                    Please verify billing clearance at the counter unless clinically urgent.
+                  </span>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">Specimen Type:</label>

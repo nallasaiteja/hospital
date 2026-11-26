@@ -71,7 +71,10 @@ export const StaffLoginPage: React.FC = () => {
       }
 
       if (data.session) {
-        // Enforce Server-Side Role and Staff Verification
+        // Clear any previous user's active hospital selection before resolving this staff member's hospital(s)
+        localStorage.removeItem('hms_active_hospital_id');
+
+        // Enforce Server-Side Role, Hospital Membership, and Staff Verification
         try {
           const profile = await authService.getCurrentUser();
 
@@ -91,6 +94,26 @@ export const StaffLoginPage: React.FC = () => {
             );
             setLoading(false);
             return;
+          }
+
+          // Multi-Tenant SaaS Routing:
+          // 1. Platform Super Admin -> SaaS Platform Control Center
+          if (profile.is_platform_super_admin || profile.role === 'PLATFORM_SUPER_ADMIN') {
+            navigate('/platform-admin');
+            return;
+          }
+
+          // 2. Staff belonging to multiple hospitals -> Hospital Selector
+          if (profile.requires_hospital_selection || (profile.memberships && profile.memberships.length > 1)) {
+            navigate('/select-hospital');
+            return;
+          }
+
+          // 3. Single-hospital staff -> lock active hospital context and route to role workspace
+          if (profile.active_hospital?.id) {
+            localStorage.setItem('hms_active_hospital_id', profile.active_hospital.id);
+          } else if (profile.memberships && profile.memberships.length === 1) {
+            localStorage.setItem('hms_active_hospital_id', profile.memberships[0].hospital_id);
           }
 
           if (profile.role === 'DOCTOR' || profile.role === 'MEDICAL_DIRECTOR') {
@@ -172,30 +195,43 @@ export const StaffLoginPage: React.FC = () => {
         </div>
 
         <div className="p-5 sm:p-8 rounded-2xl bg-white border border-slate-200 shadow-xl">
+          {/* Portal Switcher: Staff vs Patient */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200 mb-6">
+            <div className="py-2 px-3 rounded-lg bg-white text-slate-900 font-bold text-xs text-center shadow-xs">
+              Hospital Staff Portal
+            </div>
+            <Link
+              to="/patient/login"
+              className="py-2 px-3 rounded-lg text-slate-600 hover:text-slate-900 font-semibold text-xs text-center transition"
+            >
+              Patient Portal
+            </Link>
+          </div>
+
           <div className="text-center mb-6">
             <div className="w-12 h-12 rounded-xl bg-cyan-50 border border-cyan-200 text-cyan-700 flex items-center justify-center mx-auto mb-4 shadow-sm">
               <Hospital className="w-6 h-6" />
             </div>
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-50 border border-cyan-200 text-[11px] font-semibold text-cyan-800 mb-2">
               <ShieldAlert className="w-3.5 h-3.5 text-cyan-600" />
-              <span>{t('auth.staffGateway', 'Restricted Staff Gateway')}</span>
+              <span>{t('auth.staffGateway', 'Multi-Hospital Staff Gateway')}</span>
             </div>
             <h2 className="text-2xl font-bold text-slate-900 tracking-tight">{t('auth.login', 'Staff Authentication')}</h2>
             <p className="text-xs text-slate-500 mt-1">
-              {t('auth.staffSpecialist', 'Authorized clinical, administrative, and operations personnel only')}
+              {t('auth.staffSpecialist', 'Sign in with your hospital staff email — your workspace automatically routes to your assigned hospital(s)')}
             </p>
           </div>
 
-          {/* Quick Demo Accounts Selector (All Staff Roles & Doctors) */}
+          {/* Quick Demo Accounts Selector (Sample Hospital Tenant) */}
           <div className="mb-6 p-4 rounded-xl bg-slate-50 border border-slate-200 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-3">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="w-2 h-2 rounded-full bg-cyan-500 animate-pulse"></span>
                 <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                  Verified Demo Staff Accounts
+                  Demo Hospital Staff (AURA Multi-Specialty)
                 </span>
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-100 border border-cyan-200 text-cyan-800">
-                  19 Accounts
+                  20 Accounts
                 </span>
               </div>
               <div className="text-[11px] text-slate-500 font-mono flex items-center gap-1">
@@ -231,6 +267,7 @@ export const StaffLoginPage: React.FC = () => {
             {/* Accounts Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-64 overflow-y-auto pr-1 custom-scrollbar">
               {[
+                { label: '👑 Super Admin', role: 'System & ABDM Super Admin', category: ['EXECUTIVE'], email: 'admin.demo@aurahospital.com' },
                 { label: '🏛️ Hospital Admin', role: 'Hospital Network Admin', category: ['EXECUTIVE'], email: 'hospital.admin@aurahospital.com' },
                 { label: '🏢 Branch Manager', role: 'Branch Operations', category: ['EXECUTIVE'], email: 'branch.manager@aurahospital.com' },
                 { label: '🩺 Dr. Bhaskar (Medical Dir)', role: 'General & Lap Surgery', category: ['EXECUTIVE', 'CLINICAL'], email: 'medical.director@aurahospital.com' },
@@ -298,7 +335,7 @@ export const StaffLoginPage: React.FC = () => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="doctor.name@aurahms.org"
+                  placeholder="staff.name@yourhospital.com"
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-cyan-600 focus:ring-2 focus:ring-cyan-500/15 transition"
                 />
               </div>
@@ -354,10 +391,19 @@ export const StaffLoginPage: React.FC = () => {
             </button>
           </form>
 
-          <div className="mt-8 pt-6 border-t border-slate-200 text-center">
+          <div className="mt-8 pt-6 border-t border-slate-200 text-center space-y-2.5">
             <p className="text-[11px] text-slate-500 leading-relaxed">
-              Public registration is disabled for staff roles. Staff accounts are provisioned exclusively by hospital administrators and branch managers.
+              Staff from any registered hospital can sign in above. Multi-hospital doctors and executives will be prompted to select their active hospital after login.
             </p>
+            <div className="text-xs text-slate-600">
+              Onboarding a new hospital or clinic?{' '}
+              <Link
+                to="/register-hospital"
+                className="font-semibold text-cyan-700 hover:text-cyan-800 underline underline-offset-2 transition"
+              >
+                Register Your Hospital
+              </Link>
+            </div>
           </div>
         </div>
       </div>

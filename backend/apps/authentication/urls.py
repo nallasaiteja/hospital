@@ -1,6 +1,7 @@
 from django.urls import path
 from apps.authentication.views import (
     CurrentUserView,
+    SwitchHospitalView,
     PatientProfileInitView,
     StaffProvisioningView,
     StaffDirectoryView,
@@ -26,6 +27,7 @@ app_name = 'authentication'
 urlpatterns = [
     # Session & Identity
     path('me/', CurrentUserView.as_view(), name='current-user'),
+    path('switch-hospital/', SwitchHospitalView.as_view(), name='switch-hospital'),
     path('preferences/', UserPreferencesView.as_view(), name='user-preferences'),
     path('duty-status/', StaffDutyStatusToggleView.as_view(), name='staff-duty-status-toggle'),
     path('patient/profile-init/', PatientProfileInitView.as_view(), name='patient-profile-init'),

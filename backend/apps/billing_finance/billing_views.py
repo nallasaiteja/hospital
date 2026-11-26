@@ -235,11 +235,13 @@ class CentralBillingViewSet(viewsets.ModelViewSet):
     serializer_class = InvoiceSerializer
 
     def get_queryset(self):
+        from apps.core.tenant_queryset import filter_queryset_by_tenant, validate_branch_belongs_to_tenant
         user = self.request.user
         qs = Invoice.objects.prefetch_related(
             'items__service', 'payments__received_by__user_profile', 'issued_receipts',
             'discount_requests', 'deposit_allocations__deposit', 'patient_credit_notes', 'patient_refunds'
         ).select_related('patient__user_profile', 'branch', 'tariff_plan', 'package_subscription__package')
+        qs = filter_queryset_by_tenant(qs, self.request)
 
         patient = get_patient_profile(user)
         if patient:
@@ -252,6 +254,7 @@ class CentralBillingViewSet(viewsets.ModelViewSet):
         search = self.request.query_params.get('search')
 
         if branch_id:
+            validate_branch_belongs_to_tenant(branch_id, self.request)
             qs = qs.filter(branch_id=branch_id)
         if encounter_type:
             qs = qs.filter(encounter_type=encounter_type)

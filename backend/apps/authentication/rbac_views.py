@@ -1,6 +1,7 @@
 import uuid
 from decimal import Decimal
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.conf import settings
 from rest_framework import status, views
@@ -14,6 +15,8 @@ from apps.authentication.models import (
     RoleEnum,
     Permission,
     UserProfile,
+    HospitalMembership,
+    MembershipStatus,
     StaffProfile,
     StaffStatus,
     FinancialApprovalPolicy,
@@ -78,12 +81,18 @@ class UserManagementListView(views.APIView):
                 )
 
         qs = UserProfile.objects.select_related('role', 'staff_profile__branch', 'staff_profile__department', 'patient_profile__primary_branch').all()
+        active_hospital_id = getattr(request, 'active_hospital_id', None)
+        if active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
+            qs = qs.filter(
+                Q(hospital_memberships__hospital_id=active_hospital_id) |
+                Q(staff_profile__hospital_id=active_hospital_id) |
+                Q(patient_profile__hospital_id=active_hospital_id)
+            ).distinct()
 
         # Scope HR Manager to their assigned branch
         if not request.user.is_superuser and requester and requester.role.name == RoleEnum.HR_MANAGER:
             hr_staff = getattr(requester, 'staff_profile', None)
             if hr_staff and hr_staff.branch_id:
-                from django.db.models import Q
                 qs = qs.filter(Q(staff_profile__branch_id=hr_staff.branch_id) | Q(patient_profile__primary_branch_id=hr_staff.branch_id))
 
         role = request.query_params.get('role')
@@ -102,7 +111,6 @@ class UserManagementListView(views.APIView):
 
         search = request.query_params.get('search')
         if search:
-            from django.db.models import Q
             qs = qs.filter(
                 Q(first_name__icontains=search) |
                 Q(last_name__icontains=search) |
@@ -111,8 +119,24 @@ class UserManagementListView(views.APIView):
                 Q(staff_profile__employee_id__icontains=search)
             )
 
+        # Prefetch hospital memberships to avoid N+1 and expose per-hospital role/branch
+        qs = qs.select_related('staff_profile__hospital', 'patient_profile__hospital').prefetch_related(
+            'hospital_memberships__hospital', 'hospital_memberships__role', 'hospital_memberships__branch', 'hospital_memberships__department'
+        )
+
         results = []
         for u in qs[:100]:
+            active_m = None
+            all_memberships = list(u.hospital_memberships.all())
+            if active_hospital_id:
+                active_m = next((m for m in all_memberships if str(m.hospital_id) == str(active_hospital_id)), None)
+            effective_role = active_m.role if (active_m and active_m.role) else u.role
+            hospital_obj = (
+                active_m.hospital if active_m
+                else (u.staff_profile.hospital if hasattr(u, 'staff_profile') and u.staff_profile else (
+                    u.patient_profile.hospital if hasattr(u, 'patient_profile') and u.patient_profile else None
+                ))
+            )
             item = {
                 'id': str(u.id),
                 'supabase_user_id': str(u.supabase_user_id),
@@ -121,32 +145,41 @@ class UserManagementListView(views.APIView):
                 'last_name': u.last_name,
                 'full_name': u.full_name,
                 'phone_number': u.phone_number,
-                'role': u.role.name,
-                'role_name': u.role.name,
-                'role_display': u.role.display_name,
-                'role_display_name': u.role.display_name,
+                'role': effective_role.name,
+                'role_name': effective_role.name,
+                'role_display': effective_role.display_name,
+                'role_display_name': effective_role.display_name,
                 'is_active': u.is_active,
                 'is_verified': u.is_verified,
                 'created_at': u.created_at.isoformat(),
+                'hospital_id': str(hospital_obj.id) if hospital_obj else None,
+                'hospital_name': hospital_obj.name if hospital_obj else None,
+                'hospital_code': hospital_obj.code if hospital_obj else None,
+                'hospitals_count': len([m for m in all_memberships if m.membership_status == MembershipStatus.ACTIVE]),
                 'branch_name': None,
                 'department_name': None,
                 'designation': None,
             }
             if hasattr(u, 'staff_profile'):
                 sp = u.staff_profile
-                item['branch_id'] = str(sp.branch_id) if sp.branch_id else None
-                item['branch_name'] = sp.branch.name if sp.branch else 'All Branches'
-                item['department_id'] = str(sp.department_id) if sp.department_id else None
-                item['department_name'] = sp.department.name if sp.department else None
+                eff_branch = active_m.branch if (active_m and active_m.branch) else sp.branch
+                eff_dept = active_m.department if (active_m and active_m.department) else sp.department
+                eff_emp_id = active_m.employee_id if (active_m and active_m.employee_id) else sp.employee_id
+                item['branch_id'] = str(eff_branch.id) if eff_branch else None
+                item['branch_name'] = eff_branch.name if eff_branch else 'All Branches'
+                item['department_id'] = str(eff_dept.id) if eff_dept else None
+                item['department_name'] = eff_dept.name if eff_dept else None
                 item['designation'] = sp.designation
                 item['staff_profile'] = {
-                    'employee_id': sp.employee_id,
+                    'employee_id': eff_emp_id,
                     'designation': sp.designation,
                     'specialization': sp.specialization,
-                    'branch_id': str(sp.branch_id),
-                    'branch_name': sp.branch.name if sp.branch else None,
-                    'department_id': str(sp.department_id) if sp.department_id else None,
-                    'department_name': sp.department.name if sp.department else None,
+                    'hospital_id': str(hospital_obj.id) if hospital_obj else None,
+                    'hospital_name': hospital_obj.name if hospital_obj else None,
+                    'branch_id': str(eff_branch.id) if eff_branch else None,
+                    'branch_name': eff_branch.name if eff_branch else None,
+                    'department_id': str(eff_dept.id) if eff_dept else None,
+                    'department_name': eff_dept.name if eff_dept else None,
                     'status': sp.status,
                 }
             elif hasattr(u, 'patient_profile'):
@@ -188,9 +221,24 @@ class UserManagementDetailView(views.APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-        target_user = UserProfile.objects.select_related('role', 'staff_profile').filter(id=pk).first()
+        target_user = UserProfile.objects.select_related('role', 'staff_profile', 'patient_profile').filter(id=pk).first()
         if not target_user:
             return Response({'error': 'User profile not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        # Enforce strict cross-tenant isolation: Hospital admins can ONLY modify users belonging to their active hospital
+        active_hospital_id = getattr(request, 'active_hospital_id', None)
+        if active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
+            from apps.authentication.models import HospitalMembership
+            belongs_to_hospital = (
+                HospitalMembership.objects.filter(user_profile=target_user, hospital_id=active_hospital_id).exists()
+                or (hasattr(target_user, 'staff_profile') and target_user.staff_profile and str(target_user.staff_profile.hospital_id) == str(active_hospital_id))
+                or (hasattr(target_user, 'patient_profile') and target_user.patient_profile and str(target_user.patient_profile.hospital_id) == str(active_hospital_id))
+            )
+            if not belongs_to_hospital:
+                return Response(
+                    {'error': 'Access Denied (Cross-Tenant Violation): You can only manage users within your own hospital.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
 
         serializer = UserManagementUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -274,25 +322,58 @@ class UserManagementDetailView(views.APIView):
                 details={'old_status': old_status, 'new_status': data['is_active']}
             )
 
-        # Update Staff Profile attributes (branch, department, designation)
+        # Update Staff Profile attributes (branch, department, designation) & sync HospitalMembership
+        target_membership = (
+            HospitalMembership.objects.filter(user_profile=target_user, hospital_id=active_hospital_id).first()
+            if active_hospital_id else None
+        )
+        if 'branch_id' in data and data['branch_id']:
+            target_branch = Branch.objects.filter(id=data['branch_id']).first()
+            if target_branch and active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
+                if str(target_branch.hospital_id) != str(active_hospital_id):
+                    return Response(
+                        {'error': 'Access Denied (Cross-Tenant Violation): Cannot assign staff to another hospital branch.'},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+
         if hasattr(target_user, 'staff_profile'):
             sp = target_user.staff_profile
             updated_sp_fields = []
             if 'branch_id' in data:
                 branch = Branch.objects.filter(id=data['branch_id']).first()
-                if branch:
+                if branch and (not active_hospital_id or str(sp.hospital_id) == str(active_hospital_id)):
                     sp.branch = branch
                     updated_sp_fields.append('branch')
             if 'department_id' in data:
                 dept = Department.objects.filter(id=data['department_id']).first() if data['department_id'] else None
-                sp.department = dept
-                updated_sp_fields.append('department')
+                if not active_hospital_id or str(sp.hospital_id) == str(active_hospital_id):
+                    sp.department = dept
+                    updated_sp_fields.append('department')
             if 'designation' in data:
                 sp.designation = data['designation']
                 updated_sp_fields.append('designation')
 
             if updated_sp_fields:
                 sp.save(update_fields=updated_sp_fields)
+
+        if target_membership:
+            updated_m_fields = []
+            if 'role_name' in data:
+                target_membership.role = target_user.role
+                updated_m_fields.append('role')
+            if 'branch_id' in data:
+                branch = Branch.objects.filter(id=data['branch_id']).first()
+                if branch:
+                    target_membership.branch = branch
+                    updated_m_fields.append('branch')
+            if 'department_id' in data:
+                target_membership.department = Department.objects.filter(id=data['department_id']).first() if data['department_id'] else None
+                updated_m_fields.append('department')
+            if 'is_active' in data:
+                target_membership.membership_status = MembershipStatus.ACTIVE if data['is_active'] else MembershipStatus.SUSPENDED
+                updated_m_fields.append('membership_status')
+            if updated_m_fields:
+                target_membership.save(update_fields=updated_m_fields)
 
         ActivityLogService.record(
             action='USER_ACCOUNT_UPDATED',

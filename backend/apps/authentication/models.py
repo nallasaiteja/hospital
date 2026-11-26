@@ -5,7 +5,9 @@ from apps.core.models import BaseUUIDModel, Hospital, Branch, Department
 
 
 class RoleEnum(models.TextChoices):
-    # The 21 PDF-defined roles
+    # SaaS Platform-level operator role (strictly separate from hospital-level SUPER_ADMIN)
+    PLATFORM_SUPER_ADMIN = 'PLATFORM_SUPER_ADMIN', 'Platform Super Administrator'
+    # The 21 PDF-defined hospital-level roles
     SUPER_ADMIN = 'SUPER_ADMIN', 'Super Administrator'
     HOSPITAL_ADMIN = 'HOSPITAL_ADMIN', 'Hospital Administrator'
     BRANCH_MANAGER = 'BRANCH_MANAGER', 'Branch Manager (Hospital Administrator)'  # Preserved backward-compatible alias
@@ -102,6 +104,45 @@ class UserProfile(BaseUUIDModel):
         return f"{self.full_name} ({self.role.name}) - {self.email}"
 
 
+class MembershipStatus(models.TextChoices):
+    ACTIVE = 'ACTIVE', 'Active'
+    INVITED = 'INVITED', 'Invited'
+    SUSPENDED = 'SUSPENDED', 'Suspended'
+    REVOKED = 'REVOKED', 'Revoked'
+
+
+class HospitalMembership(BaseUUIDModel):
+    """
+    Multi-tenant membership binding one UserProfile identity to one or more Hospitals,
+    each with an independent hospital-scoped Role, Branch, Department, and Employee ID.
+    """
+    hospital = models.ForeignKey(Hospital, on_delete=models.CASCADE, related_name='memberships')
+    user_profile = models.ForeignKey(UserProfile, on_delete=models.CASCADE, related_name='hospital_memberships')
+    role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name='hospital_memberships')
+    branch = models.ForeignKey(Branch, on_delete=models.SET_NULL, null=True, blank=True, related_name='hospital_memberships')
+    department = models.ForeignKey(Department, on_delete=models.SET_NULL, null=True, blank=True, related_name='hospital_memberships')
+    employee_id = models.CharField(max_length=50, blank=True, db_index=True)
+    membership_status = models.CharField(
+        max_length=20,
+        choices=MembershipStatus.choices,
+        default=MembershipStatus.ACTIVE,
+        db_index=True,
+    )
+    is_primary = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'hms_hospital_memberships'
+        verbose_name = 'Hospital Membership'
+        verbose_name_plural = 'Hospital Memberships'
+        constraints = [
+            models.UniqueConstraint(fields=['hospital', 'user_profile'], name='uniq_hospital_user_membership'),
+        ]
+        ordering = ['-is_primary', 'hospital__name']
+
+    def __str__(self):
+        return f"{self.user_profile.email} @ {self.hospital.code} ({self.role.name})"
+
+
 class StaffStatus(models.TextChoices):
     ACTIVE = 'ACTIVE', 'Active'
     ON_LEAVE = 'ON_LEAVE', 'On Leave'
@@ -181,6 +222,7 @@ class PatientProfile(BaseUUIDModel):
     demographics, consent, and merge tracking.
     """
     user_profile = models.OneToOneField(UserProfile, on_delete=models.CASCADE, related_name='patient_profile')
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, null=True, blank=True, related_name='patients')
     primary_branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='patients')
     medical_record_number = models.CharField(max_length=50, unique=True, db_index=True, help_text="Hospital unique MRN")
     status = models.CharField(max_length=20, choices=PatientStatusEnum.choices, default=PatientStatusEnum.ACTIVE, db_index=True)
@@ -212,6 +254,11 @@ class PatientProfile(BaseUUIDModel):
         verbose_name_plural = 'Patient Profiles'
         ordering = ['medical_record_number']
 
+    def save(self, *args, **kwargs):
+        if not self.hospital_id and self.primary_branch_id:
+            self.hospital_id = self.primary_branch.hospital_id
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"[{self.medical_record_number}] {self.user_profile.full_name}"
 
@@ -230,6 +277,7 @@ class PatientConsent(BaseUUIDModel):
     """
     Legal consent records, surgical waivers, and data sharing authorizations.
     """
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, null=True, blank=True, related_name='patient_consents')
     patient = models.ForeignKey(PatientProfile, on_delete=models.CASCADE, related_name='consents')
     consent_type = models.CharField(max_length=30, choices=ConsentType.choices, default=ConsentType.GENERAL_TREATMENT)
     status = models.CharField(max_length=20, choices=ConsentStatus.choices, default=ConsentStatus.GRANTED)
@@ -260,6 +308,7 @@ class PatientDocument(BaseUUIDModel):
         ('DISCHARGE_SUMMARY', 'Discharge Summary'),
         ('OTHER', 'Other Supporting Clinical Document'),
     ]
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, null=True, blank=True, related_name='patient_documents')
     patient = models.ForeignKey(PatientProfile, on_delete=models.CASCADE, related_name='documents')
     document_type = models.CharField(max_length=30, choices=DOCUMENT_TYPES, default='OTHER')
     title = models.CharField(max_length=200)
@@ -296,6 +345,7 @@ class FinancialApprovalPolicy(BaseUUIDModel):
     Configurable financial approval thresholds by operation and assigned role.
     Enforces separation of duties and prevents unauthorized posting/reversals.
     """
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, null=True, blank=True, related_name='financial_approval_policies')
     operation_type = models.CharField(max_length=40, choices=FinancialOperationType.choices, db_index=True)
     min_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0.00)
     max_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
@@ -327,6 +377,7 @@ class FinancialApprovalRequest(BaseUUIDModel):
     """
     Approval requests for financial transactions exceeding limits or requiring separation of duties.
     """
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, null=True, blank=True, related_name='financial_approval_requests')
     request_number = models.CharField(max_length=50, unique=True, db_index=True)
     operation_type = models.CharField(max_length=40, choices=FinancialOperationType.choices)
     entity_type = models.CharField(max_length=50, help_text="e.g. Invoice, JournalEntry, Payment, PurchaseOrder")
@@ -374,6 +425,7 @@ class SecurityAuditEvent(BaseUUIDModel):
     Immutable security and administrative audit trail recording authentication,
     authorization, role changes, and privilege enforcement.
     """
+    hospital = models.ForeignKey(Hospital, on_delete=models.SET_NULL, null=True, blank=True, related_name='security_audit_events')
     event_type = models.CharField(max_length=40, choices=SecurityEventType.choices, db_index=True)
     actor_email = models.CharField(max_length=150, db_index=True)
     actor_user_id = models.UUIDField(null=True, blank=True, db_index=True)

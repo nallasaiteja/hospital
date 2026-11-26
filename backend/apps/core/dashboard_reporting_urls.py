@@ -10,6 +10,7 @@ from .dashboard_reporting_views import (
     BillingDashboardView,
     AccountingDashboardView,
     InvestmentDashboardView,
+    OpdCensusAnalyticsView,
     DrillDownListView,
     DashboardExportView,
     DatabaseDesignAuditView,
@@ -29,6 +30,7 @@ urlpatterns = [
     path('billing/', BillingDashboardView.as_view(), name='dashboard-billing'),
     path('accounting/', AccountingDashboardView.as_view(), name='dashboard-accounting'),
     path('investments/', InvestmentDashboardView.as_view(), name='dashboard-investments'),
+    path('opd-census/', OpdCensusAnalyticsView.as_view(), name='dashboard-opd-census'),
 
     # Granular Drill-Down and Data Export
     path('drill-down/', DrillDownListView.as_view(), name='reports-drill-down'),

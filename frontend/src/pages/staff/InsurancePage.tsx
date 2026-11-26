@@ -32,9 +32,11 @@ import { Input } from '../../components/common/Input';
 import { Select } from '../../components/common/Select';
 import { AlertBanner } from '../../components/common/AlertBanner';
 import { parseApiError } from '../../utils/errorHandler';
+import { PmjaySchemePanel } from '../../components/analytics/PmjaySchemePanel';
 
 type TabType =
   | 'overview'
+  | 'pmjay'
   | 'providers'
   | 'corporates'
   | 'coverages'
@@ -306,6 +308,7 @@ export const InsurancePage: React.FC = () => {
       <div className="flex gap-1 overflow-x-auto border-b border-slate-800 pb-2 text-xs scrollbar-thin">
         {[
           { id: 'overview', label: 'Executive Overview', icon: TrendingUp },
+          { id: 'pmjay', label: 'PM-JAY (Ayushman ₹5L)', icon: ShieldCheck },
           { id: 'providers', label: 'TPAs & Insurers', icon: Building },
           { id: 'corporates', label: 'Corporate Partners', icon: Briefcase },
           { id: 'coverages', label: 'Patient Policies', icon: UserCheck },
@@ -335,6 +338,9 @@ export const InsurancePage: React.FC = () => {
           );
         })}
       </div>
+
+      {/* TAB: AYUSHMAN BHARAT PM-JAY (₹5 LAKH CASHLESS) */}
+      {activeTab === 'pmjay' && <PmjaySchemePanel isReadOnly={isReadOnlyRole} />}
 
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && dashboardStats && (

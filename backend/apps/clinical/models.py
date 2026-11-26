@@ -9,6 +9,7 @@ class DoctorSchedule(BaseUUIDModel):
     """
     Weekly recurring availability slots for doctors.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     DAY_CHOICES = [
         ('MON', 'Monday'),
         ('TUE', 'Tuesday'),
@@ -39,6 +40,7 @@ class DoctorLeave(BaseUUIDModel):
     """
     Approved leave and unavailability windows for doctors.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     doctor = models.ForeignKey(StaffProfile, on_delete=models.CASCADE, related_name='leaves')
     start_date = models.DateField(db_index=True)
     end_date = models.DateField(db_index=True)
@@ -71,6 +73,7 @@ class Appointment(BaseUUIDModel):
     """
     OPD Consultations and Specialist Appointments.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     appointment_number = models.CharField(max_length=50, unique=True, db_index=True)
     appointment_type = models.CharField(max_length=20, choices=AppointmentType.choices, default=AppointmentType.SCHEDULED)
     booking_source = models.CharField(max_length=30, default='FRONT_DESK')  # FRONT_DESK, PATIENT_PORTAL, TELEPHONE, REFERRAL
@@ -133,6 +136,7 @@ class EmergencyEncounter(BaseUUIDModel):
     """
     Emergency Department Casualty & Triage Encounters.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     encounter_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name='emergency_encounters')
     unregistered_patient_name = models.CharField(max_length=150, blank=True)
@@ -171,6 +175,7 @@ class Ward(BaseUUIDModel):
     """
     Inpatient Hospital Wards and Wings.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='wards')
     department = models.ForeignKey(Department, on_delete=models.SET_NULL, null=True, blank=True, related_name='wards')
     name = models.CharField(max_length=100)
@@ -199,6 +204,7 @@ class Bed(BaseUUIDModel):
     """
     Individual Hospital Beds with status tracking and daily rate.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     ward = models.ForeignKey(Ward, on_delete=models.CASCADE, related_name='beds')
     bed_number = models.CharField(max_length=30)
     status = models.CharField(max_length=20, choices=BedStatus.choices, default=BedStatus.AVAILABLE)
@@ -227,6 +233,7 @@ class InpatientAdmission(BaseUUIDModel):
     """
     Inpatient (IPD) Admission Records, Bed Occupancy, Discharge Clearances, and Billing.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     admission_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='admissions')
     bed = models.ForeignKey(Bed, on_delete=models.PROTECT, null=True, blank=True, related_name='admissions')
@@ -273,6 +280,7 @@ class PatientTransfer(BaseUUIDModel):
     """
     Inpatient Bed, Room, Ward, and ICU Transfers with Handover Notes.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     admission = models.ForeignKey(InpatientAdmission, on_delete=models.CASCADE, related_name='transfers')
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='bed_transfers')
     from_bed = models.ForeignKey(Bed, on_delete=models.PROTECT, related_name='transfers_from')
@@ -295,6 +303,7 @@ class DailyProgressNote(BaseUUIDModel):
     """
     Daily Clinical Rounds and Nursing Observations for Inpatients.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     admission = models.ForeignKey(InpatientAdmission, on_delete=models.CASCADE, related_name='progress_notes')
     recorded_by = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='clinical_notes')
     recorded_at = models.DateTimeField(default=timezone.now)
@@ -311,6 +320,7 @@ class OperatingTheatre(BaseUUIDModel):
     """
     Surgical Operating Suites and Theatres.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='operation_theatres')
     name = models.CharField(max_length=100)
     room_number = models.CharField(max_length=30)
@@ -328,6 +338,7 @@ class SurgicalCase(BaseUUIDModel):
     """
     Surgical Case Bookings, Pre-op Checklists, and Surgery Records.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     case_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='surgeries')
     theatre = models.ForeignKey(OperatingTheatre, on_delete=models.PROTECT, related_name='surgical_cases')
@@ -365,6 +376,7 @@ class ExternalDiagnosticProvider(BaseUUIDModel):
     """
     Accredited external reference laboratories and diagnostic referral centres.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     name = models.CharField(max_length=150)
     code = models.CharField(max_length=50, unique=True, db_index=True)
     contact_person = models.CharField(max_length=100, blank=True)
@@ -387,6 +399,7 @@ class LabTestCatalogue(BaseUUIDModel):
     """
     Master Diagnostic Test Catalogue with Reference Ranges, Pricing, Specimen Specs and Outsourcing.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=150)
     category = models.CharField(max_length=30, choices=LabCategory.choices)
@@ -439,6 +452,7 @@ class LabOrder(BaseUUIDModel):
     """
     Diagnostic Laboratory Orders with Specimen Accessioning, Encounter Linking, and Billing.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     order_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='lab_orders')
     doctor = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='prescribed_lab_orders')
@@ -486,6 +500,7 @@ class LabSample(BaseUUIDModel):
     """
     Specimen Collection, Unique Barcode Tracking, and Sample Integrity Status.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     sample_barcode = models.CharField(max_length=60, unique=True, db_index=True)
     lab_order = models.ForeignKey(LabOrder, on_delete=models.CASCADE, related_name='samples')
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='lab_samples')
@@ -524,6 +539,7 @@ class LabOrderItem(BaseUUIDModel):
     """
     Individual Test Results with Abnormal/Critical Result Flags, Pricing Invariance, and History.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     lab_order = models.ForeignKey(LabOrder, on_delete=models.CASCADE, related_name='items')
     test = models.ForeignKey(LabTestCatalogue, on_delete=models.PROTECT, related_name='order_items')
     sample = models.ForeignKey(LabSample, on_delete=models.SET_NULL, null=True, blank=True, related_name='order_items')
@@ -575,6 +591,7 @@ class RadiologyOrder(BaseUUIDModel):
     """
     Radiology & Imaging Requests, Modality Scheduling, DICOM Accessioning, and Diagnostic Reports.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     order_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='radiology_orders')
     doctor = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='prescribed_radiology')
@@ -629,6 +646,7 @@ class DiagnosticReport(BaseUUIDModel):
     """
     Formal Laboratory and Radiology Diagnostic Reports with Versioning and Digital Release Signatures.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     report_number = models.CharField(max_length=60, unique=True, db_index=True)
     report_type = models.CharField(max_length=20, choices=[('LABORATORY', 'Laboratory Report'), ('RADIOLOGY', 'Radiology Report')])
     lab_order = models.ForeignKey(LabOrder, on_delete=models.CASCADE, null=True, blank=True, related_name='reports')
@@ -661,6 +679,7 @@ class CriticalAlertNotification(BaseUUIDModel):
     """
     High-Priority / Panic Clinical Value Alerts with Doctor Escalation and Acknowledgement Tracking.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     lab_order = models.ForeignKey(LabOrder, on_delete=models.CASCADE, null=True, blank=True, related_name='critical_alerts')
     radiology_order = models.ForeignKey(RadiologyOrder, on_delete=models.CASCADE, null=True, blank=True, related_name='critical_alerts')
     order_item = models.ForeignKey(LabOrderItem, on_delete=models.SET_NULL, null=True, blank=True, related_name='critical_alerts')
@@ -690,6 +709,7 @@ class DiagnosticEquipment(BaseUUIDModel):
     """
     Clinical Analyzers, Hematology Counters, and Imaging Modality Interface Nodes.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     name = models.CharField(max_length=150)
     model_number = models.CharField(max_length=100)
     serial_number = models.CharField(max_length=100, unique=True)
@@ -714,6 +734,7 @@ class EquipmentTransmissionLog(BaseUUIDModel):
     """
     Raw and Parsed Ingestion Logs from Diagnostic Equipment and Analyzers.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     equipment = models.ForeignKey(DiagnosticEquipment, on_delete=models.CASCADE, related_name='transmissions')
     sample_barcode = models.CharField(max_length=60, blank=True, db_index=True)
     raw_payload = models.TextField()
@@ -731,6 +752,7 @@ class HL7TransmissionLog(BaseUUIDModel):
     """
     HL7 v2.x and FHIR Interoperability Outbound and Inbound Exchange Logs.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     message_control_id = models.CharField(max_length=100, unique=True)
     message_type = models.CharField(max_length=50)  # ORM_O01, ORU_R01, FHIR_SERVICE_REQUEST, FHIR_DIAGNOSTIC_REPORT
     direction = models.CharField(max_length=10, choices=[('INBOUND', 'Inbound'), ('OUTBOUND', 'Outbound')])
@@ -748,6 +770,7 @@ class DutyRoster(BaseUUIDModel):
     """
     Staff and Nursing Duty Rosters, Shifts, and Station Assignments.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     SHIFT_CHOICES = [
         ('MORNING', 'Morning (08:00 - 16:00)'),
         ('EVENING', 'Evening (16:00 - 00:00)'),
@@ -780,6 +803,7 @@ class ConsultationAddendum(BaseUUIDModel):
     Audited amendment / addendum to a completed and signed consultation record.
     Prevents unauthorized overwriting of historical clinical findings.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     appointment = models.ForeignKey(Appointment, on_delete=models.CASCADE, related_name='addendums')
     doctor = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='consultation_addendums')
     reason_for_amendment = models.TextField(help_text="Clinical justification for adding this addendum")
@@ -811,6 +835,7 @@ class ClinicalReferral(BaseUUIDModel):
     """
     Specialist and inter-departmental patient referrals initiated by doctors.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     referral_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='clinical_referrals')
     referring_doctor = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='outgoing_referrals')
@@ -848,6 +873,7 @@ class MedicalDocument(BaseUUIDModel):
     Legally valid medical certificates, discharge summaries, and clinical reports
     issued and digitally signed by authorized medical practitioners.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     document_number = models.CharField(max_length=50, unique=True, db_index=True)
     document_type = models.CharField(max_length=35, choices=MedicalDocumentType.choices)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='medical_documents')
@@ -895,6 +921,7 @@ class DoctorNotification(BaseUUIDModel):
     """
     Real-time notification and clinical task stream for doctors and hospital coordinators.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     recipient_doctor = models.ForeignKey(StaffProfile, on_delete=models.CASCADE, null=True, blank=True, related_name='doctor_notifications')
     recipient_role = models.CharField(max_length=50, blank=True)  # e.g., 'RECEPTIONIST', 'HR_MANAGER'
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='doctor_notifications')
@@ -924,6 +951,7 @@ class VitalSignObservation(BaseUUIDModel):
     """
     Standardized Vital Signs Recordings with automated clinical threshold alert detection.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.CASCADE, related_name='vital_observations')
     admission = models.ForeignKey(InpatientAdmission, on_delete=models.SET_NULL, null=True, blank=True, related_name='vital_observations')
     recorded_by = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='recorded_vitals')
@@ -1023,6 +1051,7 @@ class MedicationAdministrationRecord(BaseUUIDModel):
     """
     Electronic Medication Administration Record (eMAR) for nursing staff.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     STATUS_CHOICES = [
         ('UPCOMING', 'Upcoming'),
         ('DUE', 'Due'),
@@ -1065,6 +1094,7 @@ class NursingTask(BaseUUIDModel):
     """
     Care plan and doctor-ordered nursing tasks for inpatients.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     PRIORITY_CHOICES = [
         ('ROUTINE', 'Routine'),
         ('URGENT', 'Urgent'),
@@ -1100,6 +1130,7 @@ class ShiftHandoverRecord(BaseUUIDModel):
     """
     Structured Nurse Shift Handover with acknowledgment workflow.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     STATUS_CHOICES = [
         ('SUBMITTED', 'Submitted (Awaiting Acknowledgment)'),
         ('ACKNOWLEDGED', 'Acknowledged & Completed'),
@@ -1134,6 +1165,7 @@ class NursingNote(BaseUUIDModel):
     """
     Nursing Progress Notes, Shift Observations, and Care Plan Notes.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.CASCADE, related_name='nursing_notes')
     admission = models.ForeignKey(InpatientAdmission, on_delete=models.SET_NULL, null=True, blank=True, related_name='nursing_notes')
     nurse = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='authored_nursing_notes')

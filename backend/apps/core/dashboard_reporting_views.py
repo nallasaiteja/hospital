@@ -37,8 +37,12 @@ class BaseDashboardView(views.APIView):
         return True, None
 
     def get_filter_params(self, request):
+        from apps.core.tenant_queryset import validate_branch_belongs_to_tenant
+        branch_id = request.query_params.get('branch_id')
+        if branch_id:
+            validate_branch_belongs_to_tenant(branch_id, request)
         return {
-            'branch_id': request.query_params.get('branch_id'),
+            'branch_id': branch_id,
             'department_id': request.query_params.get('department_id'),
             'from_date': request.query_params.get('from_date'),
             'to_date': request.query_params.get('to_date')
@@ -233,6 +237,54 @@ class InvestmentDashboardView(BaseDashboardView):
             branch_id=filters['branch_id'],
             from_date=filters['from_date'],
             to_date=filters['to_date']
+        )
+        return Response(data)
+
+
+class OpdCensusAnalyticsView(BaseDashboardView):
+    """
+    OPD Performance & Consultation Revenue Report API.
+    Audited clinical volume, completion rates, and doctor-wise consultation billing receipts.
+    Accessible to SUPER_ADMIN, HOSPITAL_ADMIN, and BRANCH_MANAGER.
+    Enforces strict branch scoping for BRANCH_MANAGER at the backend level.
+    """
+    allowed_roles = [
+        RoleEnum.SUPER_ADMIN,
+        RoleEnum.HOSPITAL_ADMIN,
+        RoleEnum.BRANCH_MANAGER,
+        RoleEnum.MEDICAL_DIRECTOR,
+        RoleEnum.FINANCE_MANAGER,
+    ]
+
+    def get(self, request):
+        has_access, err = self.check_role_access(request)
+        if not has_access:
+            return Response({'error': err}, status=status.HTTP_403_FORBIDDEN)
+
+        role = self.get_user_role(request)
+        filters = self.get_filter_params(request)
+        staff_prof = get_staff_profile(request.user)
+
+        # Security & RBAC: Strict branch-level access control on the backend
+        if role == RoleEnum.BRANCH_MANAGER:
+            # Branch Manager can ONLY view analytics for their assigned branch
+            if not staff_prof or not staff_prof.branch_id:
+                return Response(
+                    {'error': 'Branch Manager profile is not linked to any active hospital branch.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            # Enforce assigned branch
+            filters['branch_id'] = str(staff_prof.branch_id)
+        elif role == RoleEnum.HOSPITAL_ADMIN:
+            # Hospital Admin: default to assigned branch if none specified
+            requested_branch = filters.get('branch_id')
+            if not requested_branch and staff_prof and staff_prof.branch_id:
+                filters['branch_id'] = str(staff_prof.branch_id)
+
+        data = DashboardReportingService.get_opd_census_analytics(
+            branch_id=filters.get('branch_id'),
+            from_date=filters.get('from_date'),
+            to_date=filters.get('to_date')
         )
         return Response(data)
 

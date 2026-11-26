@@ -38,9 +38,12 @@ import {
   Mail,
   MapPin,
   Copy,
+  Stethoscope,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useBranch } from '../../context/BranchContext';
+import { OpdCensusAnalytics } from '../../components/analytics/OpdCensusAnalytics';
 import {
   operationsHrService,
   reportsDashboardService,
@@ -128,6 +131,7 @@ export const BranchManagerDashboard: React.FC = () => {
   // Search and filter state per section
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [reportsSubSection, setReportsSubSection] = useState<'opd_census' | 'dossiers'>('opd_census');
 
   // Load branch operational data
   const loadDashboardData = async () => {
@@ -1719,44 +1723,95 @@ export const BranchManagerDashboard: React.FC = () => {
           {/* SECTION 12: REPORTS AND ANALYTICS */}
           {activeTab === 'reports' && (
             <div className="space-y-6">
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-                  <div>
-                    <h3 className="font-bold text-sm text-slate-900">Branch Operational, Clinical & Financial Reports</h3>
-                    <p className="text-xs text-slate-500 mt-0.5">Generate and download official branch performance documentation</p>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-full bg-cyan-100/80 text-cyan-900 border border-cyan-300 text-xs font-mono font-bold">
-                    Branch: {branchName}
+              {/* Subsection Tab Switcher */}
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+                <button
+                  onClick={() => setReportsSubSection('opd_census')}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                    reportsSubSection === 'opd_census'
+                      ? 'bg-cyan-600 text-white shadow-xs'
+                      : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <Stethoscope className="w-4 h-4" />
+                  <span>OPD Performance & Consultation Revenue</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold ${
+                      reportsSubSection === 'opd_census'
+                        ? 'bg-cyan-700/90 text-white'
+                        : 'bg-cyan-50 text-cyan-800 border border-cyan-200'
+                    }`}
+                  >
+                    Audited Analytics
                   </span>
-                </div>
+                </button>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {[
-                    { title: 'Daily Census & OPD/IPD Walk-In Report', desc: 'Patient footfalls, consultation turnover, and admissions census', code: 'Daily_Census' },
-                    { title: 'Weekly Bed Occupancy & ALOS Analytics', desc: 'Average length of stay, discharge turnaround, and ward utilization', code: 'Bed_Occupancy' },
-                    { title: 'Monthly Department Workload & Revenue', desc: 'Departmental consultation volume, clinical billing, and margins', code: 'Department_Workload' },
-                    { title: 'Pharmacy Formulary Drug Consumption', desc: 'Prescription dispense volume, fast-moving antibiotics, safety reorders', code: 'Drug_Consumption' },
-                    { title: 'Diagnostic Laboratory TAT Compliance', desc: 'Sample accessioning to verified release turnaround analytics', code: 'Diagnostic_TAT' },
-                    { title: 'Financial Collection & Outstanding Ledger', desc: 'Cashier reconciliations, pending dues, and TPA receivables', code: 'Financial_Ledger' },
-                  ].map((rep, idx) => (
-                    <div key={idx} className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 flex flex-col justify-between space-y-3 hover:border-slate-300 transition">
-                      <div>
-                        <div className="w-8 h-8 rounded-lg bg-cyan-50 text-cyan-700 border border-cyan-200 flex items-center justify-center font-bold text-xs mb-2">
-                          <BarChart3 className="w-4 h-4" />
-                        </div>
-                        <h4 className="font-bold text-slate-900 text-xs leading-snug">{rep.title}</h4>
-                        <p className="text-[11px] text-slate-500 mt-1">{rep.desc}</p>
-                      </div>
-                      <button
-                        onClick={() => handleExportData(rep.code)}
-                        className="w-full py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-semibold text-xs shadow-xs transition flex items-center justify-center gap-1.5"
-                      >
-                        <Download className="w-3.5 h-3.5 text-slate-500" /> Download CSV Report
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                <button
+                  onClick={() => setReportsSubSection('dossiers')}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                    reportsSubSection === 'dossiers'
+                      ? 'bg-cyan-600 text-white shadow-xs'
+                      : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>Operational Dossiers & Downloads</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                    6 CSV Reports
+                  </span>
+                </button>
               </div>
+
+              {/* Subsection 1: Live OPD Census & Revenue Report */}
+              {reportsSubSection === 'opd_census' && (
+                <OpdCensusAnalytics
+                  branchId={currentBranch?.id}
+                  showBranchSelector={false}
+                  showHeader={true}
+                />
+              )}
+
+              {/* Subsection 2: Operational Dossiers & CSV Reports */}
+              {reportsSubSection === 'dossiers' && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900">Branch Operational, Clinical & Financial Reports</h3>
+                      <p className="text-xs text-slate-500 mt-0.5">Generate and download official branch performance documentation</p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-cyan-100/80 text-cyan-900 border border-cyan-300 text-xs font-mono font-bold">
+                      Branch: {branchName}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {[
+                      { title: 'Daily Census & OPD/IPD Walk-In Report', desc: 'Patient footfalls, consultation turnover, and admissions census', code: 'Daily_Census' },
+                      { title: 'Weekly Bed Occupancy & ALOS Analytics', desc: 'Average length of stay, discharge turnaround, and ward utilization', code: 'Bed_Occupancy' },
+                      { title: 'Monthly Department Workload & Revenue', desc: 'Departmental consultation volume, clinical billing, and margins', code: 'Department_Workload' },
+                      { title: 'Pharmacy Formulary Drug Consumption', desc: 'Prescription dispense volume, fast-moving antibiotics, safety reorders', code: 'Drug_Consumption' },
+                      { title: 'Diagnostic Laboratory TAT Compliance', desc: 'Sample accessioning to verified release turnaround analytics', code: 'Diagnostic_TAT' },
+                      { title: 'Financial Collection & Outstanding Ledger', desc: 'Cashier reconciliations, pending dues, and TPA receivables', code: 'Financial_Ledger' },
+                    ].map((rep, idx) => (
+                      <div key={idx} className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 flex flex-col justify-between space-y-3 hover:border-slate-300 transition">
+                        <div>
+                          <div className="w-8 h-8 rounded-lg bg-cyan-50 text-cyan-700 border border-cyan-200 flex items-center justify-center font-bold text-xs mb-2">
+                            <BarChart3 className="w-4 h-4" />
+                          </div>
+                          <h4 className="font-bold text-slate-900 text-xs leading-snug">{rep.title}</h4>
+                          <p className="text-[11px] text-slate-500 mt-1">{rep.desc}</p>
+                        </div>
+                        <button
+                          onClick={() => handleExportData(rep.code)}
+                          className="w-full py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-semibold text-xs shadow-xs transition flex items-center justify-center gap-1.5"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-500" /> Download CSV Report
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

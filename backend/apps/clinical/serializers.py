@@ -331,6 +331,92 @@ class LabOrderItemSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 
+def _get_order_payment_summary(obj):
+    """
+    Computes a unified payment & encounter billing clearance summary for Lab and Radiology orders.
+    Distinguishes OPD Paid/Pending, IPD Running Folio, Emergency STAT, and Approved Cashless TPA.
+    """
+    if getattr(obj, 'encounter_type', None) == 'EMERGENCY' or getattr(obj, 'emergency_encounter_id', None):
+        return {
+            'status': 'EMERGENCY_STAT',
+            'label': 'Emergency STAT',
+            'is_cleared': True,
+            'invoice_number': obj.invoice.invoice_number if getattr(obj, 'invoice', None) else None,
+        }
+
+    if getattr(obj, 'encounter_type', None) == 'IPD' or getattr(obj, 'admission_id', None):
+        bed_info = None
+        admission = getattr(obj, 'admission', None)
+        if admission and getattr(admission, 'bed', None):
+            ward_name = admission.bed.ward.name if getattr(admission.bed, 'ward', None) else 'Ward'
+            bed_info = f"{ward_name} • Bed {admission.bed.bed_number}"
+        return {
+            'status': 'IPD_FOLIO',
+            'label': 'IPD Running Bill',
+            'is_cleared': True,
+            'bed_info': bed_info or 'Inpatient Admission',
+            'invoice_number': obj.invoice.invoice_number if getattr(obj, 'invoice', None) else None,
+        }
+
+    # Check if patient has an approved cashless insurance pre-authorization
+    try:
+        from apps.billing_finance.models import PreAuthorizationRequest, PreAuthStatus
+        has_preauth = PreAuthorizationRequest.objects.filter(
+            patient_id=obj.patient_id,
+            status__in=[PreAuthStatus.APPROVED, PreAuthStatus.PARTIALLY_APPROVED]
+        ).exists()
+        if has_preauth:
+            return {
+                'status': 'INSURANCE_PREAUTH',
+                'label': 'Cashless TPA',
+                'is_cleared': True,
+                'invoice_number': obj.invoice.invoice_number if getattr(obj, 'invoice', None) else None,
+            }
+    except Exception:
+        pass
+
+    invoice = getattr(obj, 'invoice', None)
+    if not invoice:
+        return {
+            'status': 'UNBILLED',
+            'label': 'Unbilled',
+            'is_cleared': False,
+            'invoice_number': None,
+        }
+
+    inv_status = getattr(invoice, 'status', 'ISSUED')
+    balance = getattr(invoice, 'balance_amount', 0) or 0
+    total = getattr(invoice, 'total_amount', 0) or 0
+
+    if inv_status == 'PAID' or float(balance) <= 0:
+        return {
+            'status': 'PAID',
+            'label': 'PAID',
+            'is_cleared': True,
+            'invoice_number': invoice.invoice_number,
+            'total_amount': str(total),
+            'balance_amount': '0.00',
+        }
+    elif inv_status == 'PARTIALLY_PAID':
+        return {
+            'status': 'PARTIAL',
+            'label': f"Partial (Due ₹{balance})",
+            'is_cleared': False,
+            'invoice_number': invoice.invoice_number,
+            'total_amount': str(total),
+            'balance_amount': str(balance),
+        }
+    else:
+        return {
+            'status': 'PENDING',
+            'label': f"Pending (₹{balance})",
+            'is_cleared': False,
+            'invoice_number': invoice.invoice_number,
+            'total_amount': str(total),
+            'balance_amount': str(balance),
+        }
+
+
 class LabOrderSerializer(serializers.ModelSerializer):
     patient_name = serializers.CharField(source='patient.user_profile.full_name', read_only=True)
     patient_mrn = serializers.CharField(source='patient.medical_record_number', read_only=True)
@@ -341,12 +427,17 @@ class LabOrderSerializer(serializers.ModelSerializer):
     branch_name = serializers.CharField(source='branch.name', read_only=True)
     provider_name = serializers.CharField(source='external_provider.name', read_only=True)
     invoice_number = serializers.CharField(source='invoice.invoice_number', read_only=True)
+    invoice_status = serializers.CharField(source='invoice.status', read_only=True)
+    payment_summary = serializers.SerializerMethodField()
     items = LabOrderItemSerializer(many=True, read_only=True)
     samples = LabSampleSerializer(many=True, read_only=True)
 
     class Meta:
         model = LabOrder
         fields = '__all__'
+
+    def get_payment_summary(self, obj):
+        return _get_order_payment_summary(obj)
 
 
 class RadiologyOrderSerializer(serializers.ModelSerializer):
@@ -360,10 +451,15 @@ class RadiologyOrderSerializer(serializers.ModelSerializer):
     approved_by_name = serializers.CharField(source='approved_by.user_profile.full_name', read_only=True)
     branch_name = serializers.CharField(source='branch.name', read_only=True)
     invoice_number = serializers.CharField(source='invoice.invoice_number', read_only=True)
+    invoice_status = serializers.CharField(source='invoice.status', read_only=True)
+    payment_summary = serializers.SerializerMethodField()
 
     class Meta:
         model = RadiologyOrder
         fields = '__all__'
+
+    def get_payment_summary(self, obj):
+        return _get_order_payment_summary(obj)
 
 
 class DiagnosticReportSerializer(serializers.ModelSerializer):

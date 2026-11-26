@@ -8,14 +8,15 @@ from apps.core.serializers import HospitalSerializer, BranchSerializer
 
 
 class SystemInfoView(APIView):
-    """Returns basic system environment and regional settings."""
+    """Returns basic system environment and active tenant regional settings."""
     permission_classes = [AllowAny]
 
     def get(self, request):
-        hospital = Hospital.objects.filter(is_active=True).first()
+        hospital = getattr(request, 'active_hospital', None) or Hospital.objects.filter(is_active=True).first()
         return Response({
             'name': hospital.name if hospital else 'AURA Multi-Specialty Hospital',
-            'version': '1.0.0',
+            'hospital_id': str(hospital.id) if hospital else None,
+            'version': '2.0.0-saas',
             'status': 'online',
             'timezone': hospital.timezone if hospital else 'Asia/Kolkata',
             'default_currency': hospital.currency if hospital else 'INR',
@@ -25,7 +26,7 @@ class SystemInfoView(APIView):
 class BranchListView(APIView):
     """
     Returns active hospital branches with their assigned clinical departments.
-    Available to all authenticated users for branch selection.
+    Strictly scoped to the authenticated user's active hospital tenant.
     """
     permission_classes = [AllowAny]
 
@@ -34,27 +35,46 @@ class BranchListView(APIView):
         responses={200: BranchSerializer(many=True)},
     )
     def get(self, request):
+        from apps.core.tenant_middleware import resolve_active_tenant_for_request
         branches = Branch.objects.filter(is_active=True).prefetch_related('departments').select_related('hospital')
+        if request.user and request.user.is_authenticated:
+            active_hospital = resolve_active_tenant_for_request(request, require_active_hospital=False)
+            if active_hospital and not getattr(request, 'is_platform_super_admin', False):
+                branches = branches.filter(hospital_id=active_hospital.id)
+        else:
+            # Unauthenticated public landing/registration: only expose active tenant #1 or requested hospital_code
+            hosp_code = request.query_params.get('hospital_code')
+            if hosp_code:
+                branches = branches.filter(hospital__code=hosp_code, hospital__status='ACTIVE')
+            else:
+                first_hosp = Hospital.objects.filter(is_active=True, status='ACTIVE').order_by('created_at').first()
+                if first_hosp:
+                    branches = branches.filter(hospital_id=first_hosp.id)
         serializer = BranchSerializer(branches, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class PatientListView(APIView):
     """
-    Returns registered patients with search filtering for clinical lookups.
+    Returns registered patients with search filtering strictly scoped to the active hospital tenant.
     """
     permission_classes = [IsAuthenticated]
+    rbac_module = 'PATIENTS'
 
     def get(self, request):
         from apps.authentication.models import PatientProfile
         from apps.authentication.serializers import PatientProfileSerializer
+        from apps.core.tenant_queryset import filter_queryset_by_tenant, validate_branch_belongs_to_tenant
         from django.db.models import Q
 
-        qs = PatientProfile.objects.select_related('user_profile', 'primary_branch').all()
+        qs = PatientProfile.objects.select_related('user_profile', 'primary_branch', 'hospital').all()
+        qs = filter_queryset_by_tenant(qs, request)
+
         search = request.query_params.get('search')
         branch_id = request.query_params.get('branch_id')
 
         if branch_id:
+            validate_branch_belongs_to_tenant(branch_id, request)
             qs = qs.filter(primary_branch_id=branch_id)
         if search:
             qs = qs.filter(

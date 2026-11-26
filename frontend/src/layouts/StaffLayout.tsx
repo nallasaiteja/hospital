@@ -71,7 +71,10 @@ interface NavGroup {
 
 export const StaffLayout: React.FC = () => {
   const { t } = useTranslation();
-  const { userProfile, staffProfile, role, logout, updateDutyStatus } = useAuth();
+  const {
+    userProfile, staffProfile, role, logout, updateDutyStatus,
+    memberships, activeHospital, requiresHospitalSelection, isPlatformSuperAdmin, switchHospital,
+  } = useAuth();
   const { branches, currentBranch, switchBranch } = useBranch();
   const location = useLocation();
   const navigate = useNavigate();
@@ -79,6 +82,16 @@ export const StaffLayout: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [showBranchMenu, setShowBranchMenu] = useState(false);
+  const [showHospitalMenu, setShowHospitalMenu] = useState(false);
+
+  // Redirect Platform Super Admin to Control Plane or multi-hospital user to Hospital Selector
+  useEffect(() => {
+    if (isPlatformSuperAdmin) {
+      navigate('/platform-admin', { replace: true });
+    } else if (requiresHospitalSelection) {
+      navigate('/select-hospital', { replace: true });
+    }
+  }, [isPlatformSuperAdmin, requiresHospitalSelection, navigate]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [isOnDuty, setIsOnDuty] = useState(staffProfile?.is_on_duty ?? true);
@@ -205,6 +218,7 @@ export const StaffLayout: React.FC = () => {
         { label: '1. Dashboard', translationKey: 'navigation.dashboard', path: '/staff/dashboard', icon: Activity, roles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'BRANCH_MANAGER', 'NURSE', 'RECEPTIONIST'] },
         { label: 'Branch Manager', translationKey: 'navigation.branchManager', path: '/staff/branch-manager', icon: Building2, roles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN'] },
         { label: '2. Patient Management', translationKey: 'navigation.patients', path: '/staff/patients', icon: Users, roles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'BRANCH_MANAGER', 'NURSE', 'RECEPTIONIST'] },
+        { label: 'ABHA & ABDM Hub', translationKey: 'navigation.abdm', path: '/staff/abdm', icon: ShieldCheck, roles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'RECEPTIONIST'] },
         { label: '3. OPD & Appointments', translationKey: 'navigation.appointments', path: '/staff/appointments', icon: Stethoscope, roles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'BRANCH_MANAGER', 'NURSE', 'RECEPTIONIST'] },
         { label: '4. Emergency & Casualty', translationKey: 'navigation.emergency', path: '/staff/emergency', icon: Flame, roles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'BRANCH_MANAGER', 'NURSE'] },
         { label: '5. IPD & Admissions', translationKey: 'navigation.admissions', path: '/staff/admissions', icon: Bed, roles: ['SUPER_ADMIN', 'HOSPITAL_ADMIN', 'BRANCH_MANAGER', 'NURSE', 'RECEPTIONIST'] },
@@ -494,6 +508,30 @@ export const StaffLayout: React.FC = () => {
         path: '/staff/users-roles',
         icon: ShieldAlert,
       },
+      {
+        label: 'ABHA & ABDM Hub',
+        translationKey: 'navigation.abdm',
+        path: '/staff/abdm',
+        icon: ShieldCheck,
+      },
+      {
+        label: 'Demo Requests',
+        translationKey: 'navigation.demoRequests',
+        path: '/staff/demo-requests',
+        icon: Calendar,
+      },
+      {
+        label: 'Hospital Settings & Onboarding',
+        translationKey: 'navigation.hospitalSettings',
+        path: '/staff/hospital-settings',
+        icon: Settings,
+      },
+      {
+        label: 'Register New Hospital',
+        translationKey: 'navigation.registerHospital',
+        path: '/register-hospital',
+        icon: Building2,
+      },
     ],
   };
 
@@ -648,34 +686,34 @@ export const StaffLayout: React.FC = () => {
               role === 'SUPER_ADMIN' || role === 'BRANCH_MANAGER'
                 ? '/staff/branch-manager'
                 : role === 'HOSPITAL_ADMIN'
-                ? '/staff/reports?tab=FINANCE'
-                : role === 'DOCTOR' || role === 'MEDICAL_DIRECTOR' || staffProfile?.employee_id === 'EMP-MDR-001' || userProfile?.email === 'medical.director@aurahospital.com'
-                ? '/staff/doctor-workspace'
-                : role === 'NURSE'
-                ? '/staff/nurse-workspace?tab=patients'
-                : role === 'DEPARTMENT_HEAD'
-                ? '/staff/department-head'
-                : role === 'HR_MANAGER'
-                ? '/staff/hr-management'
-                : role === 'FINANCE_MANAGER' || role === 'ACCOUNTANT'
-                ? '/staff/profit-loss'
-                : role === 'INSURANCE_COORDINATOR'
-                ? '/staff/insurance'
-                : role === 'BILLING_EXECUTIVE' || role === 'CASHIER'
-                ? '/staff/billing'
-                : role === 'INVESTMENT_MANAGER'
-                ? '/staff/investments'
-                : role === 'AUDITOR'
-                ? '/staff/settings-audit'
-                : role === 'LAB_TECHNICIAN'
-                ? '/staff/laboratory'
-                : role === 'RADIOLOGY_TECHNICIAN'
-                ? '/staff/radiology'
-                : role === 'PHARMACIST'
-                ? '/staff/pharmacy'
-                : role === 'INVENTORY_MANAGER' || role === 'PROCUREMENT_OFFICER'
-                ? '/staff/inventory'
-                : '/staff/dashboard'
+                  ? '/staff/reports?tab=FINANCE'
+                  : role === 'DOCTOR' || role === 'MEDICAL_DIRECTOR' || staffProfile?.employee_id === 'EMP-MDR-001' || userProfile?.email === 'medical.director@aurahospital.com'
+                    ? '/staff/doctor-workspace'
+                    : role === 'NURSE'
+                      ? '/staff/nurse-workspace?tab=patients'
+                      : role === 'DEPARTMENT_HEAD'
+                        ? '/staff/department-head'
+                        : role === 'HR_MANAGER'
+                          ? '/staff/hr-management'
+                          : role === 'FINANCE_MANAGER' || role === 'ACCOUNTANT'
+                            ? '/staff/profit-loss'
+                            : role === 'INSURANCE_COORDINATOR'
+                              ? '/staff/insurance'
+                              : role === 'BILLING_EXECUTIVE' || role === 'CASHIER'
+                                ? '/staff/billing'
+                                : role === 'INVESTMENT_MANAGER'
+                                  ? '/staff/investments'
+                                  : role === 'AUDITOR'
+                                    ? '/staff/settings-audit'
+                                    : role === 'LAB_TECHNICIAN'
+                                      ? '/staff/laboratory'
+                                      : role === 'RADIOLOGY_TECHNICIAN'
+                                        ? '/staff/radiology'
+                                        : role === 'PHARMACIST'
+                                          ? '/staff/pharmacy'
+                                          : role === 'INVENTORY_MANAGER' || role === 'PROCUREMENT_OFFICER'
+                                            ? '/staff/inventory'
+                                            : '/staff/dashboard'
             }
             onClick={() => setIsMobileDrawerOpen(false)}
             className="flex items-center gap-3 overflow-hidden"
@@ -721,8 +759,8 @@ export const StaffLayout: React.FC = () => {
                 {role === 'BILLING_EXECUTIVE' || role === 'CASHIER'
                   ? 'Billing & Cashier Executive'
                   : role === 'ACCOUNTANT'
-                  ? 'Finance Manager'
-                  : role.replace(/_/g, ' ')}
+                    ? 'Finance Manager'
+                    : role.replace(/_/g, ' ')}
               </span>
               <span className="px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[9px] font-mono font-bold shrink-0">
                 {dataScope} SCOPE
@@ -895,6 +933,44 @@ export const StaffLayout: React.FC = () => {
               )}
             </div>
 
+            {/* Multi-Hospital Tenant Switcher (shown when user belongs to multiple hospitals) */}
+            {memberships.length > 1 && (
+              <div className="relative">
+                <button
+                  onClick={() => setShowHospitalMenu(!showHospitalMenu)}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-xs font-semibold text-cyan-900 transition"
+                  title="Switch Hospital Organization"
+                >
+                  <Building2 className="w-3.5 h-3.5 text-cyan-700" />
+                  <span className="max-w-[140px] truncate">{activeHospital?.name || 'Select Hospital'}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-cyan-700" />
+                </button>
+                {showHospitalMenu && (
+                  <div className="absolute top-full left-0 mt-2 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl p-2 z-50 space-y-1">
+                    <div className="px-2.5 py-1 text-[10px] font-bold uppercase text-slate-400">Switch Hospital Tenant</div>
+                    {memberships.map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={async () => {
+                          setShowHospitalMenu(false);
+                          if (m.hospital_id !== activeHospital?.id) {
+                            await switchHospital(m.hospital_id);
+                          }
+                        }}
+                        className={clsx(
+                          'w-full text-left px-3 py-2 rounded-xl text-xs transition',
+                          m.hospital_id === activeHospital?.id ? 'bg-cyan-50 text-cyan-900 font-bold' : 'text-slate-700 hover:bg-slate-50'
+                        )}
+                      >
+                        <div className="truncate">{m.hospital_name}</div>
+                        <div className="text-[10px] text-slate-500">{m.role_display} &bull; {m.hospital_code}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Shift Indicator (Tablet and Desktop) */}
             <div className="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] text-slate-700 shrink-0">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -925,9 +1001,8 @@ export const StaffLayout: React.FC = () => {
                 <div className="absolute top-full right-0 mt-2 w-72 sm:w-80 max-w-[90vw] rounded-2xl bg-white border border-slate-200 shadow-xl p-3 z-50">
                   <div className="flex items-center justify-between px-2 py-1 mb-2 border-b border-slate-200 pb-2">
                     <span className="text-xs font-bold text-slate-900">{t('common.liveClinicalAlerts', 'Live Clinical Alerts')}</span>
-                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                      notifications.length > 0 ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-slate-100 text-slate-600'
-                    }`}>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${notifications.length > 0 ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-slate-100 text-slate-600'
+                      }`}>
                       {notifications.length} {notifications.length === 1 ? t('common.alert', 'Alert') : t('common.alerts', 'Alerts')}
                     </span>
                   </div>
@@ -1009,34 +1084,34 @@ export const StaffLayout: React.FC = () => {
               role === 'SUPER_ADMIN' || role === 'BRANCH_MANAGER'
                 ? '/staff/branch-manager'
                 : role === 'HOSPITAL_ADMIN'
-                ? '/staff/reports?tab=FINANCE'
-                : role === 'DOCTOR' || role === 'MEDICAL_DIRECTOR' || staffProfile?.employee_id === 'EMP-MDR-001' || userProfile?.email === 'medical.director@aurahospital.com'
-                ? '/staff/doctor-workspace'
-                : role === 'NURSE'
-                ? '/staff/nurse-workspace?tab=patients'
-                : role === 'DEPARTMENT_HEAD'
-                ? '/staff/department-head'
-                : role === 'HR_MANAGER'
-                ? '/staff/hr-management'
-                : role === 'FINANCE_MANAGER' || role === 'ACCOUNTANT'
-                ? '/staff/profit-loss'
-                : role === 'INSURANCE_COORDINATOR'
-                ? '/staff/insurance'
-                : role === 'BILLING_EXECUTIVE' || role === 'CASHIER'
-                ? '/staff/billing'
-                : role === 'INVESTMENT_MANAGER'
-                ? '/staff/investments'
-                : role === 'AUDITOR'
-                ? '/staff/settings-audit'
-                : role === 'LAB_TECHNICIAN'
-                ? '/staff/laboratory'
-                : role === 'RADIOLOGY_TECHNICIAN'
-                ? '/staff/radiology'
-                : role === 'PHARMACIST'
-                ? '/staff/pharmacy'
-                : role === 'INVENTORY_MANAGER' || role === 'PROCUREMENT_OFFICER'
-                ? '/staff/inventory'
-                : '/staff/dashboard'
+                  ? '/staff/reports?tab=FINANCE'
+                  : role === 'DOCTOR' || role === 'MEDICAL_DIRECTOR' || staffProfile?.employee_id === 'EMP-MDR-001' || userProfile?.email === 'medical.director@aurahospital.com'
+                    ? '/staff/doctor-workspace'
+                    : role === 'NURSE'
+                      ? '/staff/nurse-workspace?tab=patients'
+                      : role === 'DEPARTMENT_HEAD'
+                        ? '/staff/department-head'
+                        : role === 'HR_MANAGER'
+                          ? '/staff/hr-management'
+                          : role === 'FINANCE_MANAGER' || role === 'ACCOUNTANT'
+                            ? '/staff/profit-loss'
+                            : role === 'INSURANCE_COORDINATOR'
+                              ? '/staff/insurance'
+                              : role === 'BILLING_EXECUTIVE' || role === 'CASHIER'
+                                ? '/staff/billing'
+                                : role === 'INVESTMENT_MANAGER'
+                                  ? '/staff/investments'
+                                  : role === 'AUDITOR'
+                                    ? '/staff/settings-audit'
+                                    : role === 'LAB_TECHNICIAN'
+                                      ? '/staff/laboratory'
+                                      : role === 'RADIOLOGY_TECHNICIAN'
+                                        ? '/staff/radiology'
+                                        : role === 'PHARMACIST'
+                                          ? '/staff/pharmacy'
+                                          : role === 'INVENTORY_MANAGER' || role === 'PROCUREMENT_OFFICER'
+                                            ? '/staff/inventory'
+                                            : '/staff/dashboard'
             }
             className="hover:text-cyan-700 transition shrink-0"
           >

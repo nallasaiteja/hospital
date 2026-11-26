@@ -64,6 +64,7 @@ class Medicine(BaseUUIDModel):
     """
     Formulary Catalog of Medicines, Consumables, Formulations, and Inventory Thresholds.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     code = models.CharField(max_length=50, unique=True, db_index=True)
     item_type = models.CharField(max_length=30, choices=ItemType.choices, default=ItemType.MEDICINE)
     generic_name = models.CharField(max_length=150, db_index=True)
@@ -146,6 +147,7 @@ class Supplier(BaseUUIDModel):
     """
     Vendors, Medical Distributors, and Pharma Wholesalers.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=150)
     category = models.CharField(max_length=50, choices=SupplierCategory.choices, default=SupplierCategory.PHARMACEUTICALS)
@@ -174,6 +176,7 @@ class MedicineBatch(BaseUUIDModel):
     """
     Specific physical batches of medicine/consumables in branch stock with expiry dates.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     medicine = models.ForeignKey(Medicine, on_delete=models.CASCADE, related_name='batches')
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='medicine_batches')
     department = models.ForeignKey(Department, on_delete=models.SET_NULL, null=True, blank=True, related_name='medicine_batches')
@@ -239,6 +242,7 @@ class PurchaseRequisition(BaseUUIDModel):
     """
     Internal procurement requests initiated by wards, departments, or pharmacies across 5 categories.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     requisition_number = models.CharField(max_length=50, unique=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='purchase_requisitions')
     procurement_category = models.CharField(max_length=50, choices=ProcurementCategory.choices, default=ProcurementCategory.MEDICINES)
@@ -263,6 +267,7 @@ class PurchaseRequisition(BaseUUIDModel):
 
 
 class PurchaseRequisitionItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     requisition = models.ForeignKey(PurchaseRequisition, on_delete=models.CASCADE, related_name='items')
     medicine = models.ForeignKey(Medicine, on_delete=models.PROTECT, null=True, blank=True, related_name='requisition_items')
     item_name = models.CharField(max_length=150, blank=True)
@@ -292,6 +297,7 @@ class SupplierQuotation(BaseUUIDModel):
     """
     Formal price quotes submitted by suppliers against procurement requisitions.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     quotation_number = models.CharField(max_length=50, unique=True, db_index=True)
     requisition = models.ForeignKey(PurchaseRequisition, on_delete=models.CASCADE, related_name='quotations')
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='quotations')
@@ -316,6 +322,7 @@ class SupplierQuotation(BaseUUIDModel):
 
 
 class SupplierQuotationItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     quotation = models.ForeignKey(SupplierQuotation, on_delete=models.CASCADE, related_name='items')
     item_name = models.CharField(max_length=150)
     quantity = models.PositiveIntegerField()
@@ -331,6 +338,7 @@ class ComparativeStatement(BaseUUIDModel):
     """
     Side-by-side comparison of supplier quotes with evaluation justification and award.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     statement_number = models.CharField(max_length=50, unique=True, db_index=True)
     requisition = models.OneToOneField(PurchaseRequisition, on_delete=models.CASCADE, related_name='comparative_statement')
     prepared_by = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='prepared_comparative_statements')
@@ -368,6 +376,7 @@ class PurchaseOrder(BaseUUIDModel):
     """
     Procurement Orders for medicines, medical equipment, and consumables across all categories.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     po_number = models.CharField(max_length=50, unique=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='purchase_orders')
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='purchase_orders')
@@ -405,6 +414,7 @@ class PurchaseOrder(BaseUUIDModel):
 
 
 class PurchaseOrderItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.CASCADE, related_name='items')
     medicine = models.ForeignKey(Medicine, on_delete=models.PROTECT, null=True, blank=True, related_name='po_items')
     item_name = models.CharField(max_length=150)
@@ -421,6 +431,7 @@ class GoodsReceiptNote(BaseUUIDModel):
     """
     Physical inspection and receipt document against Purchase Orders or direct deliveries.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     grn_number = models.CharField(max_length=50, unique=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='goods_receipts')
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='goods_receipts')
@@ -440,6 +451,7 @@ class GoodsReceiptNote(BaseUUIDModel):
 
 
 class GoodsReceiptItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     grn = models.ForeignKey(GoodsReceiptNote, on_delete=models.CASCADE, related_name='items')
     medicine = models.ForeignKey(Medicine, on_delete=models.PROTECT, related_name='grn_items')
     po_item = models.ForeignKey(PurchaseOrderItem, on_delete=models.SET_NULL, null=True, blank=True, related_name='received_grn_items')
@@ -468,6 +480,7 @@ class SupplierInvoice(BaseUUIDModel):
     """
     Accounts Payable Supplier Invoices matched with PO and GRN.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     invoice_number = models.CharField(max_length=100, db_index=True)
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='invoices')
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='supplier_invoices')
@@ -505,6 +518,7 @@ class SupplierReturn(BaseUUIDModel):
     """
     Physical returns of defective, expired, or rejected goods back to the supplier with inventory deduction.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     return_number = models.CharField(max_length=50, unique=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='supplier_returns')
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='supplier_returns')
@@ -527,6 +541,7 @@ class SupplierReturn(BaseUUIDModel):
 
 
 class SupplierReturnItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     supplier_return = models.ForeignKey(SupplierReturn, on_delete=models.CASCADE, related_name='items')
     medicine = models.ForeignKey(Medicine, on_delete=models.PROTECT, null=True, blank=True, related_name='supplier_return_items')
     batch = models.ForeignKey(MedicineBatch, on_delete=models.PROTECT, null=True, blank=True, related_name='supplier_return_items')
@@ -550,6 +565,7 @@ class SupplierCreditNote(BaseUUIDModel):
     """
     Supplier Credit Notes reducing Accounts Payable obligations.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     credit_note_number = models.CharField(max_length=50, unique=True, db_index=True)
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='credit_notes')
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='supplier_credit_notes')
@@ -583,6 +599,7 @@ class SupplierPaymentSchedule(BaseUUIDModel):
     """
     Installment payment schedules linked to verified supplier invoices.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     schedule_reference = models.CharField(max_length=50, unique=True, db_index=True)
     invoice = models.ForeignKey(SupplierInvoice, on_delete=models.CASCADE, related_name='payment_schedules')
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='payment_schedules')
@@ -609,6 +626,7 @@ class Prescription(BaseUUIDModel):
     """
     Doctor's Electronic Medical Prescription for OPD/IPD Patient.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     prescription_number = models.CharField(max_length=50, unique=True, db_index=True)
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='prescriptions')
     doctor = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='issued_prescriptions')
@@ -630,6 +648,7 @@ class Prescription(BaseUUIDModel):
 
 
 class PrescriptionItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     prescription = models.ForeignKey(Prescription, on_delete=models.CASCADE, related_name='items')
     medicine = models.ForeignKey(Medicine, on_delete=models.PROTECT, related_name='prescription_items')
     dosage = models.CharField(max_length=50, help_text="e.g. 1 Tablet")
@@ -651,6 +670,7 @@ class DispenseRecord(BaseUUIDModel):
     """
     Audited dispensing records at the pharmacy counter with batch deduction and billing sync.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     dispense_number = models.CharField(max_length=50, unique=True, db_index=True)
     prescription = models.ForeignKey(Prescription, on_delete=models.SET_NULL, null=True, blank=True, related_name='dispensations')
     patient = models.ForeignKey(PatientProfile, on_delete=models.PROTECT, related_name='dispensed_medications')
@@ -669,6 +689,7 @@ class DispenseRecord(BaseUUIDModel):
 
 
 class DispenseItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     dispense_record = models.ForeignKey(DispenseRecord, on_delete=models.CASCADE, related_name='items')
     batch = models.ForeignKey(MedicineBatch, on_delete=models.PROTECT, related_name='dispensed_items')
     quantity = models.PositiveIntegerField()
@@ -692,6 +713,7 @@ class StockTransfer(BaseUUIDModel):
     """
     Stock movements between pharmacies, wards, and departmental drug lockers.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     transfer_number = models.CharField(max_length=50, unique=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='stock_transfers')
     source_location = models.CharField(max_length=100, default='Central Pharmacy')
@@ -713,6 +735,7 @@ class StockTransfer(BaseUUIDModel):
 
 
 class StockTransferItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     transfer = models.ForeignKey(StockTransfer, on_delete=models.CASCADE, related_name='items')
     medicine = models.ForeignKey(Medicine, on_delete=models.PROTECT, related_name='transfer_items')
     batch = models.ForeignKey(MedicineBatch, on_delete=models.PROTECT, related_name='transfer_items')
@@ -734,6 +757,7 @@ class StockAdjustment(BaseUUIDModel):
     """
     Justified and audited balance corrections with management approval.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     adjustment_number = models.CharField(max_length=50, unique=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='stock_adjustments_hdr')
     location_name = models.CharField(max_length=100, default='Central Pharmacy')
@@ -753,6 +777,7 @@ class StockAdjustment(BaseUUIDModel):
 
 
 class StockAdjustmentItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     adjustment = models.ForeignKey(StockAdjustment, on_delete=models.CASCADE, related_name='items')
     batch = models.ForeignKey(MedicineBatch, on_delete=models.PROTECT, related_name='adjustment_items')
     previous_stock = models.IntegerField()
@@ -773,6 +798,7 @@ class PharmacyReturn(BaseUUIDModel):
     """
     Medication and consumable returns from patients, wards, or back to vendors.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     return_number = models.CharField(max_length=50, unique=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='pharmacy_returns')
     return_type = models.CharField(max_length=30, choices=ReturnType.choices)
@@ -792,6 +818,7 @@ class PharmacyReturn(BaseUUIDModel):
 
 
 class PharmacyReturnItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     return_record = models.ForeignKey(PharmacyReturn, on_delete=models.CASCADE, related_name='items')
     batch = models.ForeignKey(MedicineBatch, on_delete=models.PROTECT, related_name='return_items')
     quantity = models.PositiveIntegerField()
@@ -813,6 +840,7 @@ class StockReconciliation(BaseUUIDModel):
     """
     Periodic physical inventory count reconciliation against ledger balances.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     reconciliation_number = models.CharField(max_length=50, unique=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='stock_reconciliations')
     location_name = models.CharField(max_length=100, default='Central Pharmacy')
@@ -831,6 +859,7 @@ class StockReconciliation(BaseUUIDModel):
 
 
 class StockReconciliationItem(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     reconciliation = models.ForeignKey(StockReconciliation, on_delete=models.CASCADE, related_name='items')
     batch = models.ForeignKey(MedicineBatch, on_delete=models.PROTECT, related_name='reconciliation_items')
     book_quantity = models.IntegerField()
@@ -874,6 +903,7 @@ class StockMovement(BaseUUIDModel):
     """
     Immutable ledger of all physical inventory stock changes with before/after balances.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='stock_movements')
     batch = models.ForeignKey(MedicineBatch, on_delete=models.SET_NULL, null=True, blank=True, related_name='stock_movements')
     item_name = models.CharField(max_length=150)
@@ -908,6 +938,7 @@ class HospitalAsset(BaseUUIDModel):
     """
     Hospital Capital Assets, tags, warranty, and maintenance tracking.
     """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     asset_tag = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=150)
     category = models.CharField(max_length=30, choices=AssetCategory.choices)
@@ -930,6 +961,7 @@ class HospitalAsset(BaseUUIDModel):
 
 
 class AssetMaintenanceLog(BaseUUIDModel):
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
     asset = models.ForeignKey(HospitalAsset, on_delete=models.CASCADE, related_name='maintenance_logs')
     service_type = models.CharField(max_length=50, default='PREVENTIVE')  # PREVENTIVE, BREAKDOWN, CALIBRATION
     performed_by = models.CharField(max_length=150)

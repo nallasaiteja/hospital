@@ -138,6 +138,116 @@ class HasRole(permissions.BasePermission):
         return user_profile.role and user_profile.role.name in self.allowed_roles
 
 
+class IsPlatformSuperAdmin(permissions.BasePermission):
+    """
+    Allows access ONLY to SaaS Platform Super Administrators (PLATFORM_SUPER_ADMIN).
+    Strictly separate from hospital-level SUPER_ADMIN / HOSPITAL_ADMIN.
+    """
+    message = "SaaS Platform Super Administrator privileges required."
+
+    def has_permission(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return False
+        if getattr(request.user, 'is_superuser', False):
+            return True
+        user_profile = resolve_user_profile(request)
+        if not user_profile or not user_profile.is_active or not user_profile.role:
+            return False
+        return user_profile.role.name == RoleEnum.PLATFORM_SUPER_ADMIN
+
+
+class TenantIsolationPermission(permissions.BasePermission):
+    """
+    Global SaaS tenant isolation guard:
+      1. Resolves & validates active hospital membership (never trusts raw X-Hospital-ID).
+      2. Blocks operational endpoints when the active hospital is SUSPENDED or INACTIVE.
+      3. Blocks PLATFORM_SUPER_ADMIN from clinical EMR / patient endpoints.
+      4. Enforces HospitalSubscription module entitlements when `view.rbac_module` is set.
+      5. Enforces object-level `obj.hospital_id == request.active_hospital_id`.
+    """
+    message = "Tenant isolation policy denied access to this resource."
+
+    CLINICAL_PROTECTED_PREFIXES = (
+        '/api/v1/clinical/',
+        '/api/v1/pharmacy/',
+        '/api/v1/pharmacy-inventory/',
+        '/api/v1/core/patients',
+    )
+
+    EXEMPT_PATHS = (
+        '/api/v1/auth/me',
+        '/api/v1/auth/switch-hospital',
+        '/api/v1/auth/logout',
+        '/api/v1/auth/preferences',
+        '/api/v1/platform/',
+        '/api/health',
+        '/api/schema',
+    )
+
+    def has_permission(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return True
+
+        path = request.path or ''
+        is_exempt = any(path.startswith(prefix) for prefix in self.EXEMPT_PATHS)
+
+        from apps.core.tenant_middleware import (
+            resolve_active_tenant_for_request,
+            check_hospital_module_entitlement,
+        )
+
+        # Always resolve tenant context (even on /auth/me, just don't block suspended on /auth/me)
+        hospital = resolve_active_tenant_for_request(request, require_active_hospital=not is_exempt)
+
+        # Protect clinical patient data from unrestricted Platform Super Admin access
+        if getattr(request, 'is_platform_super_admin', False):
+            if any(path.startswith(prefix) for prefix in self.CLINICAL_PROTECTED_PREFIXES):
+                self.message = (
+                    "Access Denied: Platform Super Administrators do not have automatic access "
+                    "to hospital clinical or patient medical records."
+                )
+                _record_denied_attempt(request, 'CLINICAL', 'platform_admin_blocked', self.message)
+                return False
+            return True
+
+        if is_exempt:
+            return True
+
+        # Check subscription module entitlement if view declares rbac_module
+        module_code = getattr(view, 'rbac_module', None)
+        if hospital and module_code:
+            allowed, reason = check_hospital_module_entitlement(hospital, module_code)
+            if not allowed:
+                self.message = reason
+                _record_denied_attempt(request, module_code, 'subscription_entitlement', reason)
+                return False
+
+        return True
+
+    def has_object_permission(self, request, view, obj):
+        if not (request.user and request.user.is_authenticated):
+            return True
+        if getattr(request, 'is_platform_super_admin', False):
+            return True
+
+        active_hospital_id = getattr(request, 'active_hospital_id', None)
+        if not active_hospital_id:
+            return True
+
+        obj_hospital_id = getattr(obj, 'hospital_id', None)
+        if not obj_hospital_id:
+            branch = getattr(obj, 'branch', None) or getattr(obj, 'primary_branch', None)
+            if branch:
+                obj_hospital_id = getattr(branch, 'hospital_id', None)
+
+        if obj_hospital_id and str(obj_hospital_id) != str(active_hospital_id):
+            self.message = "Access Denied (Cross-Tenant Violation): Record belongs to a different hospital."
+            _record_denied_attempt(request, getattr(view, 'rbac_module', 'TENANT'), 'cross_tenant_object', self.message)
+            return False
+
+        return True
+
+
 class IsSuperAdmin(permissions.BasePermission):
     """
     Allows access only to Super Administrators.

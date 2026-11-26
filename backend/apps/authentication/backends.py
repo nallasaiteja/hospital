@@ -30,20 +30,39 @@ class SupabaseAuthentication(authentication.BaseAuthentication):
             unverified_header = jwt.get_unverified_header(token)
             alg = unverified_header.get('alg', 'HS256')
             secret = getattr(settings, 'SUPABASE_SECRET_KEY', None)
+            supabase_url = getattr(settings, 'SUPABASE_URL', '').rstrip('/')
 
-            # Supabase tokens can be HS256 (with JWT secret) or modern ES256/RS256 (asymmetric)
+            # Cryptographic verification:
+            # 1) HS256 using Supabase JWT secret
+            # 2) Asymmetric ES256/RS256 using Supabase JWKS endpoint
             if alg == 'HS256' and secret and not secret.startswith('sb_secret_'):
+                payload = jwt.decode(
+                    token,
+                    secret,
+                    algorithms=['HS256'],
+                    options={'verify_aud': False}
+                )
+            elif alg in ('ES256', 'RS256') and supabase_url:
                 try:
+                    jwks_client = jwt.PyJWKClient(f"{supabase_url}/auth/v1/.well-known/jwks.json")
+                    signing_key = jwks_client.get_signing_key_from_jwt(token)
                     payload = jwt.decode(
                         token,
-                        secret,
-                        algorithms=['HS256'],
+                        signing_key.key,
+                        algorithms=[alg],
                         options={'verify_aud': False}
                     )
-                except Exception:
-                    payload = jwt.decode(token, options={'verify_signature': False, 'verify_exp': True})
+                except Exception as jwks_err:
+                    if getattr(settings, 'DEBUG', False):
+                        logger.warning(f"DEBUG fallback JWT decode after JWKS error: {jwks_err}")
+                        payload = jwt.decode(token, options={'verify_signature': False, 'verify_exp': True})
+                    else:
+                        raise exceptions.AuthenticationFailed('Unable to verify token cryptographic signature.')
             else:
-                payload = jwt.decode(token, options={'verify_signature': False, 'verify_exp': True})
+                if getattr(settings, 'DEBUG', False):
+                    payload = jwt.decode(token, options={'verify_signature': False, 'verify_exp': True})
+                else:
+                    raise exceptions.AuthenticationFailed('Unsupported or unverifiable authentication token.')
 
         except jwt.ExpiredSignatureError:
             raise exceptions.AuthenticationFailed('Authentication token has expired.')

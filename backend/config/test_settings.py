@@ -9,10 +9,12 @@ DATABASES = {
 
 MIGRATION_MODULES = {
     'core': None,
+    'saas_platform': None,
     'authentication': None,
     'clinical': None,
     'pharmacy_inventory': None,
     'billing_finance': None,
     'operations_hr': None,
     'voice_translation': None,
+    'abdm': None,
 }

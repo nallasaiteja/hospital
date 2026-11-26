@@ -90,6 +90,8 @@ urlpatterns = [
 
     # API v1 Namespaces
     path('api/v1/core/', include('apps.core.urls')),
+    path('api/v1/platform/', include('apps.saas_platform.urls')),
+    path('api/v1/abdm/', include('apps.abdm.urls')),
     path('api/v1/auth/', include('apps.authentication.urls')),
     path('api/v1/clinical/', include('apps.clinical.urls')),
     path('api/v1/pharmacy/', include(('apps.pharmacy_inventory.urls', 'pharmacy_inventory'), namespace='pharmacy')),
