@@ -89,15 +89,17 @@ WSGI_APPLICATION = 'config.wsgi.application'
 DATABASE_URL = os.getenv('DATABASE_URL')
 DIRECT_URL = os.getenv('DIRECT_URL')
 
-db_url = os.getenv('DIRECT_URL') or os.getenv('DATABASE_URL')
+# Prefer DATABASE_URL (IPv4 Supabase Pooler) at runtime; fall back to DIRECT_URL if needed
+db_url = os.getenv('DATABASE_URL') or os.getenv('DIRECT_URL')
 if db_url and not db_url.startswith('postgresql://postgres.yourprojectref'):
     DATABASES = {
         'default': dj_database_url.parse(
             db_url,
-            conn_max_age=0,
+            conn_max_age=int(os.getenv('DB_CONN_MAX_AGE', '60')),
             conn_health_checks=True,
         )
     }
+    DATABASES['default'].setdefault('OPTIONS', {})['connect_timeout'] = 10
     DATABASES['default']['TEST'] = {
         'DEPENDENCIES': [],
     }

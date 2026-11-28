@@ -8,6 +8,24 @@ from drf_spectacular.extensions import OpenApiAuthenticationExtension
 logger = logging.getLogger(__name__)
 User = get_user_model()
 
+# Module-level cached JWKS clients (avoids outbound HTTP round-trip to Supabase on every API request)
+_JWKS_CLIENTS: dict[str, jwt.PyJWKClient] = {}
+
+
+def _get_jwks_client(supabase_url: str) -> jwt.PyJWKClient:
+    jwks_url = f"{supabase_url}/auth/v1/.well-known/jwks.json"
+    client = _JWKS_CLIENTS.get(jwks_url)
+    if client is None:
+        client = jwt.PyJWKClient(
+            jwks_url,
+            cache_keys=True,
+            max_cached_keys=16,
+            lifespan=3600,
+            timeout=10,
+        )
+        _JWKS_CLIENTS[jwks_url] = client
+    return client
+
 
 class SupabaseAuthentication(authentication.BaseAuthentication):
     """
@@ -44,7 +62,7 @@ class SupabaseAuthentication(authentication.BaseAuthentication):
                 )
             elif alg in ('ES256', 'RS256') and supabase_url:
                 try:
-                    jwks_client = jwt.PyJWKClient(f"{supabase_url}/auth/v1/.well-known/jwks.json")
+                    jwks_client = _get_jwks_client(supabase_url)
                     signing_key = jwks_client.get_signing_key_from_jwt(token)
                     payload = jwt.decode(
                         token,

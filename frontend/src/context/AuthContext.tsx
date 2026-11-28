@@ -114,6 +114,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       setUser(session?.user ?? null);
       if (session?.user) {
+        // Avoid redundant /auth/me/ refetch on background tab-focus token refreshes if profile is already loaded
+        if (event === 'TOKEN_REFRESHED' && userProfile?.supabase_user_id === session.user.id) {
+          setLoading(false);
+          return;
+        }
         await fetchProfile();
       } else {
         setUserProfile(null);

@@ -38,7 +38,7 @@ const api = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 60000, // 60s to allow Render free tier container cold start
+  timeout: 90000, // 90s to gracefully absorb Render free-tier container cold starts
 });
 
 // Request interceptor: Attach Supabase JWT Bearer token & verified active Hospital tenant header
@@ -141,13 +141,24 @@ export interface CurrentUserResponse {
   message?: string;
 }
 
+let _inFlightMeRequest: Promise<CurrentUserResponse> | null = null;
+
 export const authService = {
   /**
    * Fetch currently authenticated user profile, role, and permissions from Django backend.
+   * Deduplicates simultaneous in-flight calls (e.g. login submit + AuthContext listener).
    */
   async getCurrentUser(): Promise<CurrentUserResponse> {
-    const res = await api.get<CurrentUserResponse>('/auth/me/');
-    return res.data;
+    if (_inFlightMeRequest) {
+      return _inFlightMeRequest;
+    }
+    _inFlightMeRequest = api
+      .get<CurrentUserResponse>('/auth/me/')
+      .then((res) => res.data)
+      .finally(() => {
+        _inFlightMeRequest = null;
+      });
+    return _inFlightMeRequest;
   },
 
   /**
