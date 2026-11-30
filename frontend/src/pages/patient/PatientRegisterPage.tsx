@@ -22,10 +22,51 @@ export const PatientRegisterPage: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
+  const NAME_REGEX = /^[A-Za-z]+(?:[ '\-][A-Za-z]+)*$/;
+  const PHONE_REGEX = /^(?:\+91)?\d{10}$/;
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
+
+    const trimmedFirstName = firstName.trim();
+    const trimmedLastName = lastName.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedPhone = phoneNumber.trim();
+
+    if (!trimmedFirstName || !NAME_REGEX.test(trimmedFirstName)) {
+      setErrorMessage(
+        t(
+          'register.invalidFirstName',
+          'First Name must contain only letters (spaces, hyphens, or apostrophes allowed) and cannot include numbers or special characters.'
+        )
+      );
+      return;
+    }
+
+    if (!trimmedLastName || !NAME_REGEX.test(trimmedLastName)) {
+      setErrorMessage(
+        t(
+          'register.invalidLastName',
+          'Last Name must contain only letters (spaces, hyphens, or apostrophes allowed) and cannot include numbers or special characters.'
+        )
+      );
+      return;
+    }
+
+    if (trimmedPhone) {
+      const compactPhone = trimmedPhone.replace(/[\s-]+/g, '');
+      if (!PHONE_REGEX.test(compactPhone)) {
+        setErrorMessage(
+          t(
+            'register.invalidPhone',
+            'Please enter a valid 10-digit mobile number (e.g., 9876543210 or +91 98765 43210). Numbers with fewer or more than 10 digits or non-numeric characters are not allowed.'
+          )
+        );
+        return;
+      }
+    }
 
     if (password !== confirmPassword) {
       setErrorMessage(t('register.passwordMismatch', 'Passwords do not match.'));
@@ -41,13 +82,14 @@ export const PatientRegisterPage: React.FC = () => {
 
     try {
       const { data, error } = await supabase.auth.signUp({
-        email,
+        email: trimmedEmail,
         password,
         options: {
+          emailRedirectTo: `${window.location.origin}/patient/login`,
           data: {
-            first_name: firstName,
-            last_name: lastName,
-            phone_number: phoneNumber,
+            first_name: trimmedFirstName,
+            last_name: trimmedLastName,
+            phone_number: trimmedPhone,
             role: 'PATIENT',
           },
         },
@@ -66,9 +108,9 @@ export const PatientRegisterPage: React.FC = () => {
         if (data.session) {
           try {
             const patientRecord = await authService.initPatientProfile({
-              first_name: firstName,
-              last_name: lastName,
-              phone_number: phoneNumber,
+              first_name: trimmedFirstName,
+              last_name: trimmedLastName,
+              phone_number: trimmedPhone,
               gender: gender,
               blood_group: bloodGroup,
             });
@@ -211,9 +253,10 @@ export const PatientRegisterPage: React.FC = () => {
                   name="phoneNumber"
                   autoComplete="tel"
                   data-lpignore="true"
+                  maxLength={16}
                   value={phoneNumber}
                   onChange={(e) => setPhoneNumber(e.target.value)}
-                  placeholder={t('register.phonePlaceholder', '+91 98765 43210')}
+                  placeholder={t('register.phonePlaceholder', '9876543210 or +91 9876543210')}
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/15 transition"
                 />
               </div>

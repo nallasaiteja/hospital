@@ -1,6 +1,37 @@
+import re
 import uuid
 from decimal import Decimal
 from rest_framework import serializers
+
+NAME_PATTERN = re.compile(r"^[A-Za-z]+(?:[ '\-][A-Za-z]+)*$")
+PHONE_PATTERN = re.compile(r"^(?:\+91)?\d{10}$")
+
+
+def validate_person_name(value: str, field_label: str = 'Name', allow_blank: bool = False) -> str:
+    cleaned = (value or '').strip()
+    if not cleaned:
+        if allow_blank:
+            return ''
+        raise serializers.ValidationError(f"{field_label} is required and cannot be blank.")
+    if not NAME_PATTERN.match(cleaned):
+        raise serializers.ValidationError(
+            f"{field_label} must contain only letters (spaces, hyphens, or apostrophes allowed) and cannot include numbers or special characters."
+        )
+    return cleaned
+
+
+def validate_mobile_phone(value: str, allow_blank: bool = True) -> str:
+    cleaned = (value or '').strip()
+    if not cleaned:
+        if allow_blank:
+            return ''
+        raise serializers.ValidationError("Phone number is required.")
+    compact = re.sub(r'[\s-]+', '', cleaned)
+    if not PHONE_PATTERN.match(compact):
+        raise serializers.ValidationError(
+            "Please enter a valid 10-digit mobile number (e.g., 9876543210 or +91 98765 43210)."
+        )
+    return re.sub(r'\s+', ' ', cleaned)
 from apps.core.models import Branch, Department
 from apps.authentication.models import (
     Role,
@@ -203,6 +234,15 @@ class PatientProfileInitSerializer(serializers.Serializer):
     insurance_provider = serializers.CharField(max_length=150, required=False, allow_blank=True)
     insurance_policy_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
 
+    def validate_first_name(self, value):
+        return validate_person_name(value, 'First name', allow_blank=True)
+
+    def validate_last_name(self, value):
+        return validate_person_name(value, 'Last name', allow_blank=True)
+
+    def validate_phone_number(self, value):
+        return validate_mobile_phone(value, allow_blank=True)
+
 
 class PatientRegistrationSerializer(serializers.Serializer):
     """
@@ -237,6 +277,15 @@ class PatientRegistrationSerializer(serializers.Serializer):
     # Optional initial consent
     initial_consent_type = serializers.ChoiceField(choices=ConsentType.choices, required=False, allow_blank=True)
     initial_consent_notes = serializers.CharField(required=False, allow_blank=True)
+
+    def validate_first_name(self, value):
+        return validate_person_name(value, 'First name', allow_blank=False)
+
+    def validate_last_name(self, value):
+        return validate_person_name(value, 'Last name', allow_blank=True)
+
+    def validate_phone_number(self, value):
+        return validate_mobile_phone(value, allow_blank=True)
 
 
 class PatientMedicalHistoryUpdateSerializer(serializers.Serializer):

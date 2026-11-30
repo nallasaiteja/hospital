@@ -478,3 +478,41 @@ class TestUserPreferencesMultilingual(TestCase):
         self.assertEqual(res.status_code, 400)
         self.assertIn('Unsupported language', res.json()['error'])
 
+
+class TestRegistrationInputValidation(TestCase):
+    """
+    Boundary & format validation tests for HMS_AUTH_002 (Phone) and HMS_AUTH_003 (Name).
+    """
+
+    def test_phone_number_boundary_validation(self):
+        from apps.authentication.serializers import PatientProfileInitSerializer
+
+        # Valid 10-digit and +91 prefixed Indian mobile numbers
+        for valid_phone in ['9876543210', '+91 9876543210', '+91-9876543210', '+919876543210', '']:
+            s = PatientProfileInitSerializer(data={'first_name': 'Aditi', 'last_name': 'Sharma', 'phone_number': valid_phone})
+            self.assertTrue(s.is_valid(), f"Expected valid phone '{valid_phone}', got {s.errors}")
+
+        # Invalid: 9 digits, 11 digits, 12 digits (HMS_AUTH_002), non-numeric
+        for invalid_phone in ['987654321', '98765432101', '987654321012', '98765abcde', 'abcdefghij']:
+            s = PatientProfileInitSerializer(data={'first_name': 'Aditi', 'last_name': 'Sharma', 'phone_number': invalid_phone})
+            self.assertFalse(s.is_valid(), f"Expected invalid phone '{invalid_phone}' to be rejected")
+            self.assertIn('phone_number', s.errors)
+
+    def test_name_field_validation(self):
+        from apps.authentication.serializers import PatientProfileInitSerializer
+
+        # Valid names (letters, spaces, hyphens, apostrophes)
+        for valid_first, valid_last in [('Aditi', 'Sharma'), ('Mary Jane', "O'Connor"), ('Jean-Luc', 'Picard')]:
+            s = PatientProfileInitSerializer(data={'first_name': valid_first, 'last_name': valid_last})
+            self.assertTrue(s.is_valid(), f"Expected valid name '{valid_first} {valid_last}', got {s.errors}")
+
+        # Invalid names: digits (HMS_AUTH_003), alphanumeric, special-only
+        for bad_name in ['12345', '6789', 'Aditi123', '@@@', '---']:
+            s1 = PatientProfileInitSerializer(data={'first_name': bad_name, 'last_name': 'Sharma'})
+            self.assertFalse(s1.is_valid(), f"Expected invalid first_name '{bad_name}' to be rejected")
+            self.assertIn('first_name', s1.errors)
+
+            s2 = PatientProfileInitSerializer(data={'first_name': 'Aditi', 'last_name': bad_name})
+            self.assertFalse(s2.is_valid(), f"Expected invalid last_name '{bad_name}' to be rejected")
+            self.assertIn('last_name', s2.errors)
+
