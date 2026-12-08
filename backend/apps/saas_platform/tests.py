@@ -489,3 +489,69 @@ class MultiTenantSaaSSecurityTestCase(TestCase):
         self.assertEqual(res_patch.status_code, 200)
         self.assertEqual(res_patch.data['status'], 'DEMO_SCHEDULED')
         self.assertEqual(res_patch.data['admin_notes'], 'Demo scheduled for Friday 3 PM')
+
+    def test_15_central_license_api_and_razorpay_webhook_idempotency(self):
+        import hashlib
+        import hmac
+        import json
+        from django.conf import settings
+
+        # 1. Authenticated Hospital A admin fetches signed short-lived license status token
+        self.client.force_authenticate(user=self.admin_a_user)
+        res_lic = self.client.get('/api/v1/platform/license/status/', HTTP_X_HOSPITAL_ID=str(self.hosp_a.id))
+        self.assertEqual(res_lic.status_code, 200)
+        self.assertEqual(res_lic.data['claims']['product_code'], 'HMIS')
+        self.assertTrue(res_lic.data['claims']['access_allowed'])
+        token = res_lic.data['license_token']
+
+        # 2. Verify signed license token server-side
+        res_ver = self.client.post('/api/v1/platform/license/verify/', {'license_token': token}, format='json')
+        self.assertEqual(res_ver.status_code, 200)
+        self.assertTrue(res_ver.data['valid'])
+
+        # 3. Tampered license token rejected with 401
+        res_bad = self.client.post('/api/v1/platform/license/verify/', {'license_token': token + 'tampered'}, format='json')
+        self.assertEqual(res_bad.status_code, 401)
+
+        # 4. Unsigned Razorpay webhook rejected with 401
+        self.client.force_authenticate(user=None)
+        body = json.dumps({
+            'event': 'subscription.charged',
+            'payload': {
+                'payment': {
+                    'entity': {
+                        'id': 'pay_TEST_IDEMP_001',
+                        'amount': 299900,
+                        'currency': 'INR',
+                        'notes': {'hospital_id': str(self.hosp_a.id)},
+                    }
+                }
+            },
+        }).encode('utf-8')
+        res_unsigned = self.client.post(
+            '/api/v1/platform/webhooks/razorpay-subscription/',
+            data=body,
+            content_type='application/json',
+        )
+        self.assertEqual(res_unsigned.status_code, 401)
+
+        # 5. Valid HMAC-SHA256 Razorpay webhook activates/renews subscription & is idempotent on replay
+        sig = hmac.new(settings.RAZORPAY_WEBHOOK_SECRET.encode('utf-8'), body, hashlib.sha256).hexdigest()
+        res_ok = self.client.post(
+            '/api/v1/platform/webhooks/razorpay-subscription/',
+            data=body,
+            content_type='application/json',
+            HTTP_X_RAZORPAY_SIGNATURE=sig,
+        )
+        self.assertEqual(res_ok.status_code, 200)
+        self.assertEqual(res_ok.data['status'], 'activated')
+
+        # Replay same webhook -> idempotent ('already_processed')
+        res_replay = self.client.post(
+            '/api/v1/platform/webhooks/razorpay-subscription/',
+            data=body,
+            content_type='application/json',
+            HTTP_X_RAZORPAY_SIGNATURE=sig,
+        )
+        self.assertEqual(res_replay.status_code, 200)
+        self.assertEqual(res_replay.data['status'], 'already_processed')

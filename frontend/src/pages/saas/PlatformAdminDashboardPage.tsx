@@ -116,9 +116,9 @@ export const PlatformAdminDashboardPage: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {[
                 { label: 'Total Hospitals', val: kpis.total_hospitals ?? 0, sub: `${kpis.active_hospitals ?? 0} Active • ${kpis.suspended_hospitals ?? 0} Suspended`, icon: Building2 },
-                { label: 'Pending Registrations', val: kpis.pending_registrations ?? 0, sub: 'Awaiting tenant approval', icon: FileText },
-                { label: 'Platform Users & Doctors', val: kpis.total_users ?? 0, sub: `${kpis.total_doctors ?? 0} Doctors • ${kpis.total_patients ?? 0} Patients`, icon: Users },
-                { label: 'Monthly Recurring Revenue', val: `₹${(kpis.monthly_recurring_revenue ?? 0).toLocaleString('en-IN')}`, sub: `${kpis.expiring_subscriptions_30d ?? 0} expiring within 30d`, icon: CreditCard },
+                { label: 'Monthly Recurring Revenue', val: `₹${(kpis.monthly_recurring_revenue ?? 0).toLocaleString('en-IN')}`, sub: `${kpis.active_subscriptions ?? 0} Active • ${kpis.expiring_subscriptions_30d ?? 0} renewing in 30d`, icon: CreditCard },
+                { label: 'Expired & Payment Failures', val: `${kpis.expired_subscriptions ?? 0} / ${kpis.payment_failures ?? 0}`, sub: 'Expired/Past-Due Subs • Failed Payments', icon: XCircle },
+                { label: 'Leads & Registrations', val: `${kpis.new_demo_requests ?? 0} / ${kpis.pending_registrations ?? 0}`, sub: 'New Demo Requests • Pending Approvals', icon: FileText },
               ].map((c, idx) => {
                 const Icon = c.icon;
                 return (
@@ -133,6 +133,32 @@ export const PlatformAdminDashboardPage: React.FC = () => {
                 );
               })}
             </div>
+
+            {/* Subscription Plan Distribution */}
+            {Array.isArray(dashboard?.plan_distribution) && dashboard.plan_distribution.length > 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-slate-900">HMIS Subscription Plan Distribution</h3>
+                  <span className="text-[11px] text-slate-500">Total Users: {kpis.total_users ?? 0} ({kpis.total_doctors ?? 0} Doctors • {kpis.total_patients ?? 0} Patients)</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {dashboard.plan_distribution.map((p: any) => (
+                    <div key={p.plan_code} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-900">{p.plan_name}</span>
+                        <span className="text-[10px] font-mono text-cyan-700 font-semibold">{p.plan_code}</span>
+                      </div>
+                      <div className="text-lg font-extrabold text-slate-900 mt-1">
+                        {p.hospitals_count} <span className="text-xs font-medium text-slate-500">hospitals</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {p.price_amount > 0 ? `₹${Number(p.price_amount).toLocaleString('en-IN')}/mo` : 'Custom Pricing'} &bull; {p.active_subscriptions} active subs
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">

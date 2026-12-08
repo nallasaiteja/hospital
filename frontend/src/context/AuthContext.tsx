@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { supabase } from '../services/supabase';
+import { nativePreferences } from '../services/nativeBridge';
 import {
   authService,
   CurrentUserResponse,
@@ -137,9 +138,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     await supabase.auth.signOut();
-    try {
-      localStorage.removeItem('hms_active_hospital_id');
-    } catch {}
+    await nativePreferences.clearSensitiveSession();
     setUser(null);
     setUserProfile(null);
     setStaffProfile(null);

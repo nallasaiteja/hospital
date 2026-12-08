@@ -1,11 +1,13 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { BranchProvider } from './context/BranchContext';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { StaffLayout } from './layouts/StaffLayout';
 import { PatientLayout } from './layouts/PatientLayout';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
+import { initNativeShell } from './services/nativeBridge';
 
 import { LandingPage } from './pages/LandingPage';
 import { PatientLoginPage } from './pages/patient/PatientLoginPage';
@@ -67,9 +69,25 @@ import { RequestDemoPage } from './pages/saas/RequestDemoPage';
 import { DemoRequestsInboxPage } from './pages/saas/DemoRequestsInboxPage';
 import { AbdmHubPage } from './pages/staff/AbdmHubPage';
 
+const NativeShellBridge: React.FC = () => {
+  const navigate = useNavigate();
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    initNativeShell((path) => navigate(path)).then((fn) => {
+      cleanup = fn;
+    });
+    return () => {
+      if (cleanup) cleanup();
+    };
+  }, [navigate]);
+  return null;
+};
+
 export const App: React.FC = () => {
   return (
     <BrowserRouter>
+      <NativeShellBridge />
+      <NetworkStatusBanner />
       <AuthProvider>
         <BranchProvider>
           <ErrorBoundary>

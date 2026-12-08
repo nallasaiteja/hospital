@@ -366,6 +366,25 @@ class PlatformDashboardView(APIView):
                 mrr += price
 
         expiring_subs = active_subs.filter(expiry_date__range=[today, in_30_days])
+        expired_subs_count = HospitalSubscription.objects.filter(
+            Q(status__in=[SubscriptionStatus.EXPIRED, SubscriptionStatus.PAST_DUE]) |
+            Q(expiry_date__lt=today, status__in=[SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIAL])
+        ).count()
+        payment_failures_count = SubscriptionPaymentRecord.objects.filter(payment_status='FAILED').count()
+        new_demo_requests = DemoRequest.objects.filter(status=DemoRequestStatus.NEW).count()
+
+        plan_distribution = []
+        for p in SubscriptionPlan.objects.filter(is_active=True).order_by('display_order', 'price_amount'):
+            plan_distribution.append({
+                'plan_code': p.code,
+                'plan_name': p.name,
+                'product_code': p.product_code,
+                'price_amount': float(p.price_amount),
+                'hospitals_count': Hospital.objects.filter(subscription_plan=p).count(),
+                'active_subscriptions': HospitalSubscription.objects.filter(
+                    plan=p, status__in=[SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIAL]
+                ).count(),
+            })
 
         # System health check
         db_ok = True
@@ -387,9 +406,13 @@ class PlatformDashboardView(APIView):
                 'total_doctors': total_doctors,
                 'total_patients': total_patients,
                 'active_subscriptions': active_subs.count(),
+                'expired_subscriptions': expired_subs_count,
+                'payment_failures': payment_failures_count,
+                'new_demo_requests': new_demo_requests,
                 'monthly_recurring_revenue': float(round(mrr, 2)),
                 'expiring_subscriptions_30d': expiring_subs.count(),
             },
+            'plan_distribution': plan_distribution,
             'system_health': {
                 'database': 'connected' if db_ok else 'degraded',
                 'api_status': 'healthy',

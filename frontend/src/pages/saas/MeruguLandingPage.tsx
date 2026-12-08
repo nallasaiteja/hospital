@@ -425,13 +425,14 @@ export const MeruguLandingPage: React.FC = () => {
               <span>Loading subscription plans...</span>
             </div>
           ) : plans.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
               {plans.map((plan, idx) => {
-                const isFeatured = idx === 1 || plan.tier === 'PROFESSIONAL';
+                const isFeatured = plan.tier === 'PROFESSIONAL' || idx === 2;
+                const priceNum = Number(plan.price_amount || 0);
                 return (
                   <div
                     key={plan.id}
-                    className={`p-7 rounded-2xl border flex flex-col justify-between ${
+                    className={`p-6 rounded-2xl border flex flex-col justify-between ${
                       isFeatured
                         ? 'bg-slate-900 text-white border-cyan-500 shadow-xl ring-1 ring-cyan-500/40'
                         : 'bg-slate-50 text-slate-900 border-slate-200'
@@ -454,12 +455,18 @@ export const MeruguLandingPage: React.FC = () => {
                       </div>
                       <h3 className="text-xl font-extrabold mt-2">{plan.name}</h3>
                       <div className="mt-4 flex items-baseline gap-1">
-                        <span className="text-3xl font-black">
-                          &#8377;{Number(plan.price_amount || 0).toLocaleString('en-IN')}
-                        </span>
-                        <span className={`text-xs ${isFeatured ? 'text-slate-400' : 'text-slate-500'}`}>
-                          / month
-                        </span>
+                        {priceNum > 0 ? (
+                          <>
+                            <span className="text-3xl font-black">
+                              &#8377;{priceNum.toLocaleString('en-IN')}
+                            </span>
+                            <span className={`text-xs ${isFeatured ? 'text-slate-400' : 'text-slate-500'}`}>
+                              / month
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-3xl font-black">Custom</span>
+                        )}
                       </div>
                       {plan.description && (
                         <p className={`text-xs mt-3 leading-relaxed ${isFeatured ? 'text-slate-300' : 'text-slate-600'}`}>

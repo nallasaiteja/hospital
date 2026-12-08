@@ -18,6 +18,11 @@ from apps.saas_platform.views import (
     PlatformAuditLogListView,
     TenantSettingsView,
 )
+from apps.saas_platform.license_views import (
+    LicenseStatusView,
+    LicenseVerifyView,
+    RazorpaySubscriptionWebhookView,
+)
 
 app_name = 'saas_platform'
 
@@ -46,4 +51,9 @@ urlpatterns = [
 
     # Tenant Self-Configuration & Onboarding
     path('tenant/settings/', TenantSettingsView.as_view(), name='tenant-settings'),
+
+    # Central License Management API & Verified Payment Webhooks
+    path('license/status/', LicenseStatusView.as_view(), name='license-status'),
+    path('license/verify/', LicenseVerifyView.as_view(), name='license-verify'),
+    path('webhooks/razorpay-subscription/', RazorpaySubscriptionWebhookView.as_view(), name='razorpay-subscription-webhook'),
 ]

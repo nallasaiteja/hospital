@@ -15,7 +15,6 @@ export const StaffLoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
 
   // Password Recovery State
   const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
@@ -182,7 +181,7 @@ export const StaffLoginPage: React.FC = () => {
       {/* Background glow */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-cyan-100/70 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="w-full max-w-2xl relative z-10">
+      <div className="w-full max-w-md relative z-10">
         <div className="flex items-center justify-between mb-6">
           <Link
             to="/"
@@ -220,97 +219,6 @@ export const StaffLoginPage: React.FC = () => {
             <p className="text-xs text-slate-500 mt-1">
               {t('auth.staffSpecialist', 'Sign in with your hospital staff email — your workspace automatically routes to your assigned hospital(s)')}
             </p>
-          </div>
-
-          {/* Quick Demo Accounts Selector (Sample Hospital Tenant) */}
-          <div className="mb-6 p-4 rounded-xl bg-slate-50 border border-slate-200 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-3">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="w-2 h-2 rounded-full bg-cyan-500 animate-pulse"></span>
-                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                  Demo Hospital Staff (AURA Multi-Specialty)
-                </span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-100 border border-cyan-200 text-cyan-800">
-                  20 Accounts
-                </span>
-              </div>
-              <div className="text-[11px] text-slate-500 font-mono flex items-center gap-1">
-                <span>Password:</span>
-                <code className="text-cyan-800 bg-white px-1.5 py-0.5 rounded border border-slate-200 font-semibold">HospitalDemo@123</code>
-              </div>
-            </div>
-
-            {/* Category Filter Tabs */}
-            <div className="flex flex-wrap gap-1 mb-2.5 pb-2 border-b border-slate-200 text-[11px]">
-              {[
-                { key: 'ALL', label: 'All Roles (19)' },
-                { key: 'CLINICAL', label: 'Doctors & Nursing (6)' },
-                { key: 'EXECUTIVE', label: 'Executive (3)' },
-                { key: 'DIAGNOSTICS', label: 'Diagnostics & Pharm (4)' },
-                { key: 'FINANCE', label: 'Finance & Billing (4)' },
-                { key: 'OPERATIONS', label: 'Operations & HR (3)' },
-              ].map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setSelectedCategory(tab.key)}
-                  className={`px-2 py-0.5 rounded-md font-medium transition ${selectedCategory === tab.key
-                      ? 'bg-cyan-100 text-cyan-900 border border-cyan-300 shadow-sm font-semibold'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Accounts Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-64 overflow-y-auto pr-1 custom-scrollbar">
-              {[
-                { label: '👑 Super Admin', role: 'System & ABDM Super Admin', category: ['EXECUTIVE'], email: 'admin.demo@aurahospital.com' },
-                { label: '🏛️ Hospital Admin', role: 'Hospital Network Admin', category: ['EXECUTIVE'], email: 'hospital.admin@aurahospital.com' },
-                { label: '🏢 Branch Manager', role: 'Branch Operations', category: ['EXECUTIVE'], email: 'branch.manager@aurahospital.com' },
-                { label: '🩺 Dr. Bhaskar (Medical Dir)', role: 'General & Lap Surgery', category: ['EXECUTIVE', 'CLINICAL'], email: 'medical.director@aurahospital.com' },
-                { label: '👨‍⚕️ Dr. Ananya (Physician)', role: 'Internal Medicine', category: ['CLINICAL'], email: 'doctor.demo@aurahospital.com' },
-                { label: '🫀 Dr. Alok (Lead Surgeon)', role: 'Chief Cardio Surgeon', category: ['CLINICAL'], email: 'surgeon.drsharma@hospital.com' },
-                { label: '💉 Dr. Priya (Anesthetist)', role: 'Critical Care & Anesthesia', category: ['CLINICAL'], email: 'anesthesia.drpriya@hospital.com' },
-                { label: '🎖️ Dr. Sanjay (Dept Head)', role: 'Interventional Cardiology', category: ['CLINICAL'], email: 'dept.head@aurahospital.com' },
-                { label: '👩‍⚕️ Nurse Mary', role: 'Head Nursing Officer', category: ['CLINICAL'], email: 'nurse.demo@aurahospital.com' },
-                { label: '🔬 Lab Tech', role: 'Pathology & Lab', category: ['DIAGNOSTICS'], email: 'lab.demo@aurahospital.com' },
-                { label: '🩻 Radiology Tech', role: 'Imaging & Scans', category: ['DIAGNOSTICS'], email: 'radiology.demo@aurahospital.com' },
-                { label: '💊 Pharmacist', role: 'Formulary & Dispensary', category: ['DIAGNOSTICS'], email: 'pharmacist.demo@aurahospital.com' },
-                { label: '📦 Inventory Mgr', role: 'Materials & Stock', category: ['DIAGNOSTICS'], email: 'inventory.demo@aurahospital.com' },
-                { label: '💼 Finance Mgr', role: 'Finance & Accounting Head', category: ['FINANCE'], email: 'finance.manager@aurahospital.com' },
-                { label: '💳 Billing & Cashier Exec', role: 'Patient Billing & Cash Desk', category: ['FINANCE'], email: 'billing.demo@aurahospital.com' },
-                { label: '📈 Investment Mgr', role: 'Treasury & Yields', category: ['FINANCE'], email: 'investment.demo@aurahospital.com' },
-                { label: '📑 Insurance Coord', role: 'TPA & Cashless Claims', category: ['FINANCE'], email: 'insurance.demo@aurahospital.com' },
-                { label: '📋 Receptionist', role: 'Front Desk Lead', category: ['OPERATIONS'], email: 'receptionist.demo@aurahospital.com' },
-                { label: '🛍️ Procurement', role: 'Vendor & Purchasing', category: ['OPERATIONS'], email: 'procurement.demo@aurahospital.com' },
-                { label: '👥 HR Manager', role: 'Human Resources & Roster', category: ['OPERATIONS'], email: 'hr.manager@aurahospital.com' },
-              ]
-                .filter((acc) => selectedCategory === 'ALL' || acc.category.includes(selectedCategory))
-                .map((acc) => (
-                  <button
-                    key={acc.email}
-                    type="button"
-                    onClick={() => {
-                      setEmail(acc.email);
-                      setPassword('HospitalDemo@123');
-                    }}
-                    className={`px-2 py-1.5 rounded-lg text-left border transition flex items-center justify-between ${email === acc.email
-                        ? 'bg-cyan-50 border-cyan-500 text-cyan-900 shadow-sm'
-                        : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
-                      }`}
-                    title={`${acc.label} (${acc.role}): ${acc.email}`}
-                  >
-                    <div className="truncate">
-                      <div className="text-[11px] font-semibold truncate leading-tight text-slate-900">{acc.label}</div>
-                      <div className="text-[9px] text-slate-500 truncate leading-tight mt-0.5">{acc.role}</div>
-                    </div>
-                    {email === acc.email && <CheckCircle2 className="w-3.5 h-3.5 text-cyan-600 shrink-0 ml-1" />}
-                  </button>
-                ))}
-            </div>
           </div>
 
           {errorMessage && (

@@ -40,6 +40,7 @@ class SubscriptionPlan(BaseUUIDModel):
     Pricing and module entitlements are stored in DB (never hardcoded).
     """
     code = models.CharField(max_length=50, unique=True, db_index=True)
+    product_code = models.CharField(max_length=30, default='HMIS', db_index=True, help_text="Product identifier (e.g. HMIS)")
     tier = models.CharField(max_length=25, choices=PlanTier.choices, default=PlanTier.BASIC)
     name = models.CharField(max_length=120)
     description = models.TextField(blank=True)
@@ -77,6 +78,7 @@ class HospitalSubscription(BaseUUIDModel):
     price_override = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     start_date = models.DateField(default=timezone.localdate)
     expiry_date = models.DateField(db_index=True)
+    grace_period_days = models.PositiveIntegerField(default=7, help_text="Days after expiry_date before hard suspension")
     auto_renew = models.BooleanField(default=True)
     custom_limits = models.JSONField(default=dict, blank=True)
     custom_enabled_modules = models.JSONField(default=list, blank=True)
