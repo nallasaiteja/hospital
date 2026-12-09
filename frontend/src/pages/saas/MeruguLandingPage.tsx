@@ -218,29 +218,33 @@ export const MeruguLandingPage: React.FC = () => {
       {/* Centered Enterprise SaaS Hero */}
       <section className="relative overflow-hidden bg-gradient-to-b from-slate-900 via-slate-900 to-cyan-950 text-white">
         <div className="absolute inset-0 opacity-20 pointer-events-none bg-[radial-gradient(circle_at_top_right,_#22d3ee,_transparent_45%),radial-gradient(circle_at_bottom_left,_#3b82f6,_transparent_45%)]" />
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-24 relative z-10">
+        <div className="max-w-7xl mx-auto px-5 sm:px-6 lg:px-8 py-14 sm:py-24 relative z-10">
           <div className="max-w-3xl mx-auto text-center">
-            <div className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-cyan-50 border border-cyan-200 text-cyan-800 text-[11px] sm:text-xs font-semibold mb-5 max-w-full">
+            <div className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-cyan-50 border border-cyan-200 text-cyan-800 text-[11px] sm:text-xs font-semibold mb-6">
               <Sparkles className="w-3.5 h-3.5 shrink-0 text-cyan-600" />
-              <span className="truncate sm:whitespace-normal">Multi-Tenant HMS &bull; ABDM v3 Ready</span>
+              <span>Multi-Tenant HMS &bull; ABDM v3 Ready</span>
             </div>
 
-            <h1 className="text-[28px] leading-[1.18] sm:text-5xl lg:text-6xl font-extrabold tracking-tight">
+            <h1 className="text-[28px] leading-[1.22] sm:text-5xl lg:text-6xl font-extrabold tracking-tight">
               One Cloud Platform to Run Every{' '}
               <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-600 to-blue-600">
-                Hospital, Clinic &amp; Healthcare Network
+                Hospital &amp; Clinic
+              </span>
+              <span className="hidden sm:inline text-transparent bg-clip-text bg-gradient-to-r from-cyan-600 to-blue-600">
+                {' '}&amp; Healthcare Network
               </span>
             </h1>
 
-            <p className="mt-4 sm:mt-6 text-[15px] sm:text-lg text-slate-600 leading-relaxed max-w-2xl mx-auto px-1">
-              <strong className="text-slate-900">Merugu</strong> unifies clinical EMR, OPD/IPD, billing, pharmacy,
-              laboratory, HR, and ABHA/ABDM digital health exchange inside a secure, multi-branch cloud platform built for modern healthcare organizations.
+            <p className="mt-5 sm:mt-6 text-[15px] sm:text-lg text-slate-600 leading-7 sm:leading-relaxed max-w-2xl mx-auto">
+              <strong className="text-slate-900">Merugu</strong> unifies EMR, OPD/IPD, billing, pharmacy, lab, and ABHA/ABDM
+              <span className="hidden sm:inline"> digital health exchange inside a secure, multi-branch cloud platform built for modern healthcare organizations</span>
+              <span className="sm:hidden"> in one secure multi-branch hospital cloud</span>.
             </p>
 
-            <div className="mt-7 sm:mt-9 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 sm:gap-4 max-w-xs sm:max-w-none mx-auto">
+            <div className="mt-8 sm:mt-10 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3.5 sm:gap-4 max-w-xs sm:max-w-none mx-auto">
               <Link
                 to="/request-demo"
-                className="inline-flex items-center justify-center gap-2 px-6 sm:px-7 py-3.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-700 hover:to-blue-700 !text-white font-bold text-sm sm:text-base shadow-lg shadow-cyan-600/20 transition"
+                className="inline-flex items-center justify-center gap-2 px-6 sm:px-7 py-3.5 rounded-2xl sm:rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-700 hover:to-blue-700 !text-white font-bold text-sm sm:text-base shadow-lg shadow-cyan-600/20 transition"
               >
                 <Calendar className="w-4 h-4 shrink-0" />
                 <span>Request a Demo</span>
@@ -248,28 +252,28 @@ export const MeruguLandingPage: React.FC = () => {
               </Link>
               <a
                 href="#modules"
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-semibold text-sm sm:text-base shadow-sm transition"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl sm:rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-semibold text-sm sm:text-base shadow-sm transition"
               >
-                <span>Explore Platform Modules</span>
+                <span>Explore Modules</span>
               </a>
             </div>
 
-            <div className="mt-10 sm:mt-14 grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-6 pt-7 sm:pt-8 border-t border-slate-200/80 text-xs text-center">
-              <div className="p-3.5 sm:p-0 rounded-2xl bg-white/80 sm:bg-transparent border border-slate-100 sm:border-0 shadow-xs sm:shadow-none">
+            <div className="mt-12 sm:mt-16 grid grid-cols-2 sm:grid-cols-4 gap-3.5 sm:gap-6 pt-8 border-t border-slate-200/80 text-xs text-center">
+              <div className="p-4 sm:p-0 rounded-2xl bg-white sm:bg-transparent border border-slate-200/70 sm:border-0 shadow-xs sm:shadow-none">
                 <div className="text-xl sm:text-2xl font-extrabold text-slate-900">27+</div>
-                <div className="text-slate-500 mt-1 text-[11px] sm:text-xs">Integrated HMS Modules</div>
+                <div className="text-slate-500 mt-1 text-[11px] sm:text-xs">HMS Modules</div>
               </div>
-              <div className="p-3.5 sm:p-0 rounded-2xl bg-white/80 sm:bg-transparent border border-slate-100 sm:border-0 shadow-xs sm:shadow-none">
+              <div className="p-4 sm:p-0 rounded-2xl bg-white sm:bg-transparent border border-slate-200/70 sm:border-0 shadow-xs sm:shadow-none">
                 <div className="text-xl sm:text-2xl font-extrabold text-slate-900">22 Roles</div>
-                <div className="text-slate-500 mt-1 text-[11px] sm:text-xs">Granular 3D RBAC</div>
+                <div className="text-slate-500 mt-1 text-[11px] sm:text-xs">Granular RBAC</div>
               </div>
-              <div className="p-3.5 sm:p-0 rounded-2xl bg-white/80 sm:bg-transparent border border-slate-100 sm:border-0 shadow-xs sm:shadow-none">
-                <div className="text-xl sm:text-2xl font-extrabold text-slate-900">RLS Isolated</div>
-                <div className="text-slate-500 mt-1 text-[11px] sm:text-xs">Zero Cross-Hospital Leaks</div>
+              <div className="p-4 sm:p-0 rounded-2xl bg-white sm:bg-transparent border border-slate-200/70 sm:border-0 shadow-xs sm:shadow-none">
+                <div className="text-xl sm:text-2xl font-extrabold text-slate-900">RLS</div>
+                <div className="text-slate-500 mt-1 text-[11px] sm:text-xs">Tenant Isolated</div>
               </div>
-              <div className="p-3.5 sm:p-0 rounded-2xl bg-white/80 sm:bg-transparent border border-slate-100 sm:border-0 shadow-xs sm:shadow-none">
+              <div className="p-4 sm:p-0 rounded-2xl bg-white sm:bg-transparent border border-slate-200/70 sm:border-0 shadow-xs sm:shadow-none">
                 <div className="text-xl sm:text-2xl font-extrabold text-slate-900">ABDM v3</div>
-                <div className="text-slate-500 mt-1 text-[11px] sm:text-xs">ABHA &amp; FHIR R4 Ready</div>
+                <div className="text-slate-500 mt-1 text-[11px] sm:text-xs">ABHA &amp; FHIR R4</div>
               </div>
             </div>
           </div>
@@ -277,18 +281,19 @@ export const MeruguLandingPage: React.FC = () => {
       </section>
 
       {/* National Digital Health & Government Integrations Strip */}
-      <section className="py-12 sm:py-16 bg-slate-50 border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-10">
-            <span className="text-xs font-bold uppercase tracking-wider text-cyan-700">
-              National Healthcare Ecosystem Ready
+      <section className="py-14 sm:py-16 bg-slate-50 border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-5 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-8 sm:mb-10">
+            <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-cyan-700">
+              National Healthcare Ecosystem
             </span>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1.5">
-              Built-In ABDM, ABHA, PM-JAY &amp; DHIS2 Integrations
+            <h2 className="text-xl sm:text-3xl font-extrabold text-slate-900 mt-2 leading-snug">
+              Built-In ABDM, ABHA, PM-JAY &amp; DHIS2
             </h2>
+            <p className="sm:hidden text-xs text-slate-500 mt-1.5">Swipe to explore integrations &rarr;</p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          <div className="flex sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 overflow-x-auto sm:overflow-visible snap-x snap-mandatory no-scrollbar pb-2 -mx-5 px-5 sm:mx-0 sm:px-0">
             {[
               {
                 badge: 'ABDM',
@@ -321,7 +326,7 @@ export const MeruguLandingPage: React.FC = () => {
             ].map((item) => (
               <div
                 key={item.title}
-                className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs hover:shadow-md transition"
+                className="min-w-[260px] sm:min-w-0 snap-start p-5 rounded-2xl bg-white border border-slate-200 shadow-xs hover:shadow-md transition"
               >
                 <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${item.color}`}>
                   {item.badge}
@@ -336,27 +341,28 @@ export const MeruguLandingPage: React.FC = () => {
       </section>
 
       {/* Platform Modules Section */}
-      <section id="modules" className="py-20 bg-white border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-14">
-            <span className="text-xs font-bold uppercase tracking-wider text-cyan-700">
+      <section id="modules" className="py-14 sm:py-20 bg-white border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-5 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-8 sm:mb-14">
+            <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-cyan-700">
               Complete Healthcare Suite
             </span>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-slate-900 mt-1.5">
-              Everything Your Hospital Needs in One Platform
+            <h2 className="text-xl sm:text-4xl font-extrabold text-slate-900 mt-2 leading-snug">
+              Everything Your Hospital Needs
             </h2>
-            <p className="text-sm sm:text-base text-slate-600 mt-3">
-              Replace disconnected billing tools, spreadsheets, and legacy software with one unified healthcare operating system.
+            <p className="text-sm sm:text-base text-slate-600 mt-2.5">
+              One unified operating system for clinical care, billing, lab, and pharmacy.
             </p>
+            <p className="sm:hidden text-xs text-slate-500 mt-1.5">Swipe to browse modules &rarr;</p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="flex sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 overflow-x-auto sm:overflow-visible snap-x snap-mandatory no-scrollbar pb-2 -mx-5 px-5 sm:mx-0 sm:px-0">
             {MODULES.map((m) => {
               const Icon = m.icon;
               return (
                 <div
                   key={m.title}
-                  className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:bg-white hover:border-cyan-300 hover:shadow-md transition"
+                  className="min-w-[260px] sm:min-w-0 snap-start p-5 sm:p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:bg-white hover:border-cyan-300 hover:shadow-md transition"
                 >
                   <div className="w-11 h-11 rounded-xl bg-cyan-50 border border-cyan-100 text-cyan-700 flex items-center justify-center mb-4">
                     <Icon className="w-5 h-5" />
@@ -406,18 +412,19 @@ export const MeruguLandingPage: React.FC = () => {
       </section>
 
       {/* Subscription Pricing Section */}
-      <section id="pricing" className="py-20 bg-white border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-14">
-            <span className="text-xs font-bold uppercase tracking-wider text-cyan-700">
+      <section id="pricing" className="py-14 sm:py-20 bg-white border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-5 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-8 sm:mb-14">
+            <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-cyan-700">
               Flexible SaaS Subscriptions
             </span>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-slate-900 mt-1.5">
-              Plans Built for Clinics to Hospital Chains
+            <h2 className="text-xl sm:text-4xl font-extrabold text-slate-900 mt-2 leading-snug">
+              Plans for Clinics to Hospital Chains
             </h2>
-            <p className="text-sm sm:text-base text-slate-600 mt-3">
-              Transparent monthly pricing with dedicated onboarding, cloud hosting, and continuous compliance updates.
+            <p className="text-sm sm:text-base text-slate-600 mt-2.5">
+              Transparent monthly pricing with dedicated onboarding and cloud hosting.
             </p>
+            <p className="sm:hidden text-xs text-slate-500 mt-1.5">Swipe to compare plans &rarr;</p>
           </div>
 
           {loadingPlans ? (
@@ -426,14 +433,14 @@ export const MeruguLandingPage: React.FC = () => {
               <span>Loading subscription plans...</span>
             </div>
           ) : plans.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div className="flex md:grid md:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-2 -mx-5 px-5 md:mx-0 md:px-0">
               {plans.map((plan, idx) => {
                 const isFeatured = plan.tier === 'PROFESSIONAL' || idx === 2;
                 const priceNum = Number(plan.price_amount || 0);
                 return (
                   <div
                     key={plan.id}
-                    className={`p-6 rounded-2xl border flex flex-col justify-between ${
+                    className={`min-w-[275px] md:min-w-0 snap-start p-5 sm:p-6 rounded-2xl border flex flex-col justify-between ${
                       isFeatured
                         ? 'bg-slate-900 text-white border-cyan-500 shadow-xl ring-1 ring-cyan-500/40'
                         : 'bg-slate-50 text-slate-900 border-slate-200'
