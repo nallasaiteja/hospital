@@ -881,7 +881,7 @@ export const StaffLayout: React.FC = () => {
               <button
                 onClick={() => isMultiBranchRole && setShowBranchMenu(!showBranchMenu)}
                 className={clsx(
-                  'flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 transition max-w-[190px] sm:max-w-xs',
+                  'flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 transition max-w-[130px] sm:max-w-xs',
                   isMultiBranchRole ? 'hover:border-cyan-500/50 hover:bg-white cursor-pointer shadow-sm' : 'cursor-default opacity-90'
                 )}
                 title={isMultiBranchRole ? 'Switch Hospital Branch' : `Assigned Branch (${dataScope} Scope)`}
@@ -893,7 +893,7 @@ export const StaffLayout: React.FC = () => {
                 {isMultiBranchRole ? (
                   <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 ) : (
-                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-100 text-cyan-700 font-mono shrink-0">
+                  <span className="hidden sm:inline-block text-[9px] px-1.5 py-0.5 rounded bg-slate-100 text-cyan-700 font-mono shrink-0">
                     {dataScope}
                   </span>
                 )}
@@ -942,7 +942,7 @@ export const StaffLayout: React.FC = () => {
                   title="Switch Hospital Organization"
                 >
                   <Building2 className="w-3.5 h-3.5 text-cyan-700" />
-                  <span className="max-w-[140px] truncate">{activeHospital?.name || 'Select Hospital'}</span>
+                  <span className="max-w-[85px] sm:max-w-[140px] truncate">{activeHospital?.name || 'Select Hospital'}</span>
                   <ChevronDown className="w-3.5 h-3.5 text-cyan-700" />
                 </button>
                 {showHospitalMenu && (

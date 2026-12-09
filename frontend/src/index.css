@@ -304,7 +304,16 @@
 }
 
 /* Text-white inside cards, tables, inputs, labels becomes dark navy */
-/* But preserved inside buttons with primary colored gradients or badges */
+/* But preserved inside buttons/links with primary colored gradients or badges */
+a[class*="from-cyan-"],
+a[class*="from-blue-"],
+button[class*="from-cyan-"],
+button[class*="from-blue-"],
+a[class*="from-cyan-"] span,
+button[class*="from-cyan-"] span {
+  color: #ffffff !important;
+}
+
 :not(button):not(a):not(span[class*="bg-cyan-"]):not(span[class*="bg-blue-"]):not(span[class*="bg-emerald-"]):not(span[class*="bg-rose-"]):not(span[class*="bg-purple-"]) > .text-white,
 p.text-white,
 h1.text-white,
