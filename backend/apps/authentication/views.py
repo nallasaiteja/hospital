@@ -30,6 +30,8 @@ from apps.authentication.rbac_matrix import (
     STRICT_READ_ONLY_ROLES,
     HR_ASSIGNABLE_ROLES,
     get_role_data_scope,
+    get_default_role_modules,
+    get_effective_module_permissions,
 )
 from apps.core.activity_log_service import ActivityLogService
 from apps.authentication.serializers import (
@@ -118,13 +120,25 @@ class CurrentUserView(APIView):
             and not requested_hospital_header
         )
 
+        # Effective per-employee module permissions (custom overrides if assigned, else role default)
+        custom_modules = None
+        if active_membership and active_membership.custom_allowed_modules is not None:
+            custom_modules = active_membership.custom_allowed_modules
+        elif hasattr(user_profile, 'staff_profile') and user_profile.staff_profile.custom_allowed_modules is not None:
+            custom_modules = user_profile.staff_profile.custom_allowed_modules
+
+        effective_module_perms = get_effective_module_permissions(role_name, custom_modules)
+
         data = {
             'is_initialized': True,
             'user': UserProfileSerializer(user_profile).data,
             'role': role_name,
             'is_platform_super_admin': role_name == RoleEnum.PLATFORM_SUPER_ADMIN,
             'permissions': [p.code for p in effective_role_obj.permissions.all()] if effective_role_obj else [],
-            'module_permissions': ROLE_MODULE_ACTIONS.get(role_name, {}),
+            'module_permissions': effective_module_perms,
+            'allowed_modules': list(effective_module_perms.keys()),
+            'has_custom_modules': custom_modules is not None,
+            'default_role_modules': get_default_role_modules(role_name),
             'data_scope': get_role_data_scope(role_name),
             'is_read_only': role_name in STRICT_READ_ONLY_ROLES,
             'memberships': memberships_payload,
@@ -336,6 +350,8 @@ class PatientProfileInitView(APIView):
                 chronic_conditions=validated_data.get('chronic_conditions', []),
                 insurance_provider=validated_data.get('insurance_provider', ''),
                 insurance_policy_number=validated_data.get('insurance_policy_number', ''),
+                referred_by_doctor=validated_data.get('referred_by_doctor', ''),
+                referred_by_phone=validated_data.get('referred_by_phone', ''),
             )
 
             # Record audit event
@@ -371,8 +387,7 @@ class StaffProvisioningView(APIView):
     )
     @transaction.atomic
     def post(self, request):
-        # 1. Authorization check: Strictly Super Admin, Platform Super Admin, or HR Manager ONLY.
-        # Branch Manager / Hospital Admin are strictly forbidden from creating staff accounts.
+        # 1. Authorization check: Super Admin, Platform Super Admin, Hospital Admin (own hospital), or HR Manager.
         requester_profile = resolve_user_profile(request)
         active_membership = getattr(request, 'active_membership', None)
         effective_role_name = (
@@ -383,6 +398,7 @@ class StaffProvisioningView(APIView):
         is_authorized = request.user.is_superuser or effective_role_name in [
             RoleEnum.PLATFORM_SUPER_ADMIN,
             RoleEnum.SUPER_ADMIN,
+            RoleEnum.HOSPITAL_ADMIN,
             RoleEnum.HR_MANAGER,
         ]
 
@@ -394,10 +410,10 @@ class StaffProvisioningView(APIView):
                 request=request,
                 user_profile=requester_profile,
                 status='DENIED',
-                description='Unauthorized attempt to provision staff account. Only Super Admin or HR Manager can provision staff.',
+                description='Unauthorized attempt to provision staff account. Only Super Admin, Hospital Admin, or HR Manager can provision staff.',
             )
             return Response(
-                {'detail': 'Only Super Administrators or HR Managers can provision staff accounts. Branch Managers have read-only monitoring access.'},
+                {'detail': 'Only Super Administrators, Hospital Administrators, or HR Managers can provision staff accounts.'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -413,12 +429,29 @@ class StaffProvisioningView(APIView):
 
         branch = Branch.objects.select_related('hospital').get(id=branch_id)
 
-        # Enforce multi-hospital tenant boundary: cannot provision staff into another hospital's branch
-        active_hospital_id = getattr(request, 'active_hospital_id', None)
-        if active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
-            if str(branch.hospital_id) != str(active_hospital_id):
+        # Strict multi-hospital tenant boundary:
+        # Hospital Admin & HR Manager can ONLY provision staff into their OWN hospital
+        is_top_level_super = (
+            request.user.is_superuser
+            or getattr(request, 'is_platform_super_admin', False)
+            or effective_role_name in (RoleEnum.PLATFORM_SUPER_ADMIN, RoleEnum.SUPER_ADMIN)
+        )
+        own_hospital_id = (
+            active_membership.hospital_id
+            if (active_membership and active_membership.hospital_id)
+            else getattr(getattr(requester_profile, 'staff_profile', None), 'hospital_id', None)
+        ) or getattr(request, 'active_hospital_id', None)
+
+        if not is_top_level_super:
+            if not own_hospital_id or str(branch.hospital_id) != str(own_hospital_id):
                 return Response(
                     {'detail': 'Access Denied (Cross-Tenant Violation): You can only provision staff into branches belonging to your own hospital.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            # Hospital Admin cannot create SUPER_ADMIN or PLATFORM_SUPER_ADMIN
+            if role_name in (RoleEnum.SUPER_ADMIN, RoleEnum.PLATFORM_SUPER_ADMIN):
+                return Response(
+                    {'detail': f"Hospital Administrators cannot assign top-level platform role '{role_name}'."},
                     status=status.HTTP_403_FORBIDDEN
                 )
 
@@ -528,27 +561,46 @@ class StaffProvisioningView(APIView):
             payload['multi_hospital_linked'] = True
             return Response(payload, status=status.HTTP_201_CREATED)
 
-        # 3. Provision Identity in Supabase Auth (or generate deterministic test UUID)
-        supabase_uid = None
-        supabase_secret = getattr(settings, 'SUPABASE_SECRET_KEY', None)
-        supabase_url = getattr(settings, 'SUPABASE_URL', None)
+        # Normalize custom allowed modules (None = use role defaults; list = exact enabled modules)
+        raw_allowed_modules = data.get('allowed_modules', None)
+        custom_allowed_modules = (
+            [str(m).upper().strip() for m in raw_allowed_modules if str(m).strip()]
+            if raw_allowed_modules is not None
+            else None
+        )
 
-        if supabase_secret and supabase_url and not supabase_url.startswith('https://placeholder'):
-            try:
-                from supabase import create_client
-                supabase_client = create_client(supabase_url, supabase_secret)
-                # Invite user via Supabase admin auth
-                invite_res = supabase_client.auth.admin.invite_user_by_email(email)
-                if invite_res and hasattr(invite_res, 'user') and invite_res.user:
-                    supabase_uid = uuid.UUID(invite_res.user.id)
-            except Exception as e:
-                # If Supabase API errors or SMTP is not set up, generate local UUID
-                supabase_uid = uuid.uuid4()
-        else:
-            supabase_uid = uuid.uuid4()
+        # 3. Provision Identity & Login Credentials in Supabase Auth + Django User
+        from django.contrib.auth import get_user_model
+        from apps.authentication.supabase_admin import (
+            create_or_update_supabase_user,
+            generate_secure_password,
+        )
 
-        if not supabase_uid:
-            supabase_uid = uuid.uuid4()
+        staff_password = (data.get('password') or '').strip() or generate_secure_password('Merugu')
+        supabase_uid, supabase_synced = create_or_update_supabase_user(
+            email=email,
+            password=staff_password,
+            first_name=data['first_name'],
+            last_name=data['last_name'],
+            role=role.name,
+        )
+
+        DjangoUser = get_user_model()
+        dj_user, _ = DjangoUser.objects.get_or_create(
+            username=str(supabase_uid),
+            defaults={
+                'email': email,
+                'first_name': data['first_name'],
+                'last_name': data['last_name'],
+                'is_active': True,
+            },
+        )
+        dj_user.email = email
+        dj_user.first_name = data['first_name']
+        dj_user.last_name = data['last_name']
+        dj_user.is_active = True
+        dj_user.set_password(staff_password)
+        dj_user.save()
 
         # 4. Create UserProfile
         user_profile = UserProfile.objects.create(
@@ -577,6 +629,7 @@ class StaffProvisioningView(APIView):
             status=StaffStatus.ACTIVE,
             is_on_duty=True,
             joining_date=datetime.date.today(),
+            custom_allowed_modules=custom_allowed_modules,
         )
 
         # 6. Create Primary HospitalMembership binding this staff account to the hospital
@@ -589,6 +642,7 @@ class StaffProvisioningView(APIView):
             employee_id=employee_id,
             membership_status=MembershipStatus.ACTIVE,
             is_primary=True,
+            custom_allowed_modules=custom_allowed_modules,
         )
 
         # 7. Record Audit Event via ActivityLogService
@@ -606,14 +660,25 @@ class StaffProvisioningView(APIView):
                 'role': role.name,
                 'branch': branch.name,
                 'department': department.name if department else None,
+                'allowed_modules': custom_allowed_modules,
             },
             description=f"Provisioned staff account {employee_id} ({email}) as {role.display_name} in {branch.name}.",
         )
 
-        return Response(
-            StaffProfileSerializer(staff_profile).data,
-            status=status.HTTP_201_CREATED
+        resp_payload = StaffProfileSerializer(staff_profile).data
+        resp_payload['allowed_modules'] = (
+            custom_allowed_modules if custom_allowed_modules is not None else get_default_role_modules(role.name)
         )
+        resp_payload['generated_credentials'] = {
+            'email': email,
+            'password': staff_password,
+            'employee_id': employee_id,
+            'full_name': user_profile.full_name,
+            'role': role.name,
+            'hospital_name': branch.hospital.name,
+            'supabase_synced': supabase_synced,
+        }
+        return Response(resp_payload, status=status.HTTP_201_CREATED)
 
 
 class StaffDirectoryView(APIView):
@@ -869,4 +934,138 @@ class StaffDutyStatusToggleView(APIView):
             'employee_id': staff.employee_id,
             'staff_profile': StaffProfileSerializer(staff).data
         }, status=status.HTTP_200_OK)
+
+
+class LogoutSessionView(APIView):
+    """
+    Server-side session termination endpoint.
+    Immediately revokes all active JWTs issued at or before sign-out time for the authenticated user
+    so shared hospital workstations cannot reuse an old session token after sign-out.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        import time
+        from django.core.cache import cache
+
+        claims = getattr(request, 'supabase_claims', {})
+        sub = str(claims.get('sub') or getattr(request.user, 'username', ''))
+        if sub:
+            cache.set(f"hms_session_revoked_before:{sub}", int(time.time()), timeout=86400)
+
+        try:
+            prof = resolve_user_profile(request)
+            ActivityLogService.record(
+                action='USER_SIGNED_OUT',
+                entity_type='Session',
+                entity_id=sub,
+                module='SETTINGS_AUDIT',
+                request=request,
+                user_profile=prof,
+                description='User signed out and server-side session was revoked.',
+            )
+        except Exception:
+            pass
+
+        return Response({'status': 'signed_out', 'message': 'Session terminated on server.'}, status=status.HTTP_200_OK)
+
+
+class ChangePasswordView(APIView):
+    """
+    Self-service password change for any authenticated staff / admin user.
+    Verifies current password, updates Supabase Auth & Django User password,
+    and records an immutable security audit event (without logging raw passwords).
+    """
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+        import json
+        import urllib.request
+        import urllib.error
+        from django.contrib.auth import get_user_model
+        from apps.authentication.models import SecurityAuditEvent, SecurityEventType
+        from apps.authentication.supabase_admin import reset_supabase_user_password
+
+        current_password = (request.data.get('current_password') or '').strip()
+        new_password = (request.data.get('new_password') or '').strip()
+        confirm_password = (request.data.get('confirm_password') or '').strip()
+
+        if not current_password or not new_password:
+            return Response({'error': 'Current password and new password are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(new_password) < 8:
+            return Response({'error': 'New password must be at least 8 characters long.'}, status=status.HTTP_400_BAD_REQUEST)
+        if confirm_password and new_password != confirm_password:
+            return Response({'error': 'New password and confirm password do not match.'}, status=status.HTTP_400_BAD_REQUEST)
+        if current_password == new_password:
+            return Response({'error': 'New password must be different from your current password.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        prof = resolve_user_profile(request)
+        if not prof:
+            return Response({'error': 'Authenticated user profile not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        # Verify current password against Supabase Auth (preferred) or Django User
+        verified = False
+        supabase_url = (getattr(settings, 'SUPABASE_URL', '') or '').rstrip('/')
+        pub_key = getattr(settings, 'SUPABASE_PUBLISHABLE_KEY', '') or ''
+        if supabase_url and pub_key and not supabase_url.startswith('https://placeholder'):
+            try:
+                verify_req = urllib.request.Request(
+                    f"{supabase_url}/auth/v1/token?grant_type=password",
+                    data=json.dumps({'email': prof.email, 'password': current_password}).encode('utf-8'),
+                    headers={'apikey': pub_key, 'Content-Type': 'application/json'},
+                    method='POST',
+                )
+                with urllib.request.urlopen(verify_req, timeout=15) as resp:
+                    if 200 <= resp.status < 300:
+                        verified = True
+            except urllib.error.HTTPError:
+                verified = False
+            except Exception:
+                verified = False
+
+        DjangoUser = get_user_model()
+        dj_user = (
+            DjangoUser.objects.filter(username=str(prof.supabase_user_id)).first()
+            or DjangoUser.objects.filter(email__iexact=prof.email).first()
+        )
+        if not verified and dj_user and dj_user.check_password(current_password):
+            verified = True
+
+        if not verified:
+            return Response({'error': 'Current password is incorrect.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        supabase_synced = reset_supabase_user_password(prof.supabase_user_id, new_password, email=prof.email)
+        if dj_user:
+            dj_user.set_password(new_password)
+            dj_user.save()
+
+        try:
+            SecurityAuditEvent.objects.create(
+                event_type=SecurityEventType.PASSWORD_RESET_REQUESTED,
+                actor_email=prof.email,
+                target_user_id=prof.supabase_user_id,
+                target_user_email=prof.email,
+                details={'self_service_password_change': True, 'supabase_synced': supabase_synced},
+            )
+            ActivityLogService.record(
+                action='PASSWORD_CHANGED',
+                entity_type='UserProfile',
+                entity_id=str(prof.id),
+                module='SETTINGS_AUDIT',
+                request=request,
+                user_profile=prof,
+                description='User changed their account password.',
+            )
+        except Exception:
+            pass
+
+        return Response(
+            {
+                'status': 'password_changed',
+                'supabase_synced': supabase_synced,
+                'message': 'Password updated successfully. Please use your new password on next sign-in.',
+            },
+            status=status.HTTP_200_OK,
+        )
 

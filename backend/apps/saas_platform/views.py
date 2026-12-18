@@ -482,10 +482,25 @@ class PlatformHospitalDetailView(APIView):
         return Response(HospitalTenantSerializer(hosp).data)
 
 
+def _is_super_admin_or_platform(request) -> bool:
+    if getattr(request.user, 'is_superuser', False):
+        return True
+    prof = resolve_user_profile(request)
+    role_name = getattr(request, 'active_role_name', None) or (
+        prof.role.name if prof and prof.role else None
+    )
+    return bool(
+        (prof and getattr(prof, 'is_platform_super_admin', False))
+        or role_name in (RoleEnum.SUPER_ADMIN, RoleEnum.PLATFORM_SUPER_ADMIN, 'PLATFORM_SUPER_ADMIN')
+    )
+
+
 class PlatformRegistrationListView(APIView):
-    permission_classes = [IsAuthenticated, IsPlatformSuperAdmin]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        if not _is_super_admin_or_platform(request):
+            return Response({'error': 'Only Super Admin or Platform Super Admin can view hospital registrations.'}, status=status.HTTP_403_FORBIDDEN)
         status_filter = request.query_params.get('status')
         qs = HospitalRegistrationRequest.objects.select_related('requested_plan', 'provisioned_hospital')
         if status_filter:
@@ -500,12 +515,14 @@ class PlatformRegistrationReviewView(APIView):
       1. Hospital tenant
       2. Main Branch & starter Departments
       3. Initial HospitalSubscription
-      4. First HOSPITAL_ADMIN UserProfile + StaffProfile + HospitalMembership
+      4. First HOSPITAL_ADMIN Supabase Auth + Django User + UserProfile + StaffProfile + HospitalMembership
     """
-    permission_classes = [IsAuthenticated, IsPlatformSuperAdmin]
+    permission_classes = [IsAuthenticated]
 
     @transaction.atomic
     def post(self, request, pk):
+        if not _is_super_admin_or_platform(request):
+            return Response({'error': 'Only Super Admin or Platform Super Admin can review hospital registrations.'}, status=status.HTTP_403_FORBIDDEN)
         reg = HospitalRegistrationRequest.objects.select_related('requested_plan').filter(id=pk).first()
         if not reg:
             return Response({'error': 'Registration application not found.'}, status=status.HTTP_404_NOT_FOUND)
@@ -592,7 +609,13 @@ class PlatformRegistrationReviewView(APIView):
                 notes='Auto-provisioned upon registration approval.',
             )
 
-        # 4. Provision First Hospital Administrator
+        # 4. Provision First Hospital Administrator with real Supabase Auth credentials
+        from django.contrib.auth import get_user_model
+        from apps.authentication.supabase_admin import (
+            create_or_update_supabase_user,
+            generate_secure_password,
+        )
+
         admin_role, _ = Role.objects.get_or_create(
             name=RoleEnum.HOSPITAL_ADMIN,
             defaults={'display_name': 'Hospital Administrator'},
@@ -600,16 +623,39 @@ class PlatformRegistrationReviewView(APIView):
         name_parts = (reg.contact_person or 'Hospital Admin').strip().split(' ', 1)
         first_name = name_parts[0]
         last_name = name_parts[1] if len(name_parts) > 1 else 'Admin'
+        admin_email = (request.data.get('admin_email') or reg.email).strip().lower()
+        admin_password = (request.data.get('admin_password') or '').strip() or generate_secure_password('Merugu')
 
-        admin_profile, created_user = UserProfile.objects.get_or_create(
-            email=reg.email.lower(),
+        supabase_uid, supabase_synced = create_or_update_supabase_user(
+            email=admin_email,
+            password=admin_password,
+            first_name=first_name,
+            last_name=last_name,
+            role=RoleEnum.HOSPITAL_ADMIN,
+        )
+
+        DjangoUser = get_user_model()
+        dj_user, _ = DjangoUser.objects.get_or_create(
+            username=str(supabase_uid),
+            defaults={'email': admin_email, 'first_name': first_name, 'last_name': last_name, 'is_active': True},
+        )
+        dj_user.email = admin_email
+        dj_user.first_name = first_name
+        dj_user.last_name = last_name
+        dj_user.is_active = True
+        dj_user.set_password(admin_password)
+        dj_user.save()
+
+        admin_profile, created_user = UserProfile.objects.update_or_create(
+            email=admin_email,
             defaults={
-                'supabase_user_id': uuid.uuid4(),
+                'supabase_user_id': supabase_uid,
                 'first_name': first_name,
                 'last_name': last_name,
                 'phone_number': reg.phone,
                 'role': admin_role,
                 'is_verified': True,
+                'is_active': True,
             },
         )
         emp_id = f"ADM-{hosp_code}"
@@ -657,6 +703,13 @@ class PlatformRegistrationReviewView(APIView):
                 'status': 'approved',
                 'hospital': HospitalTenantSerializer(hospital).data,
                 'admin_email': admin_profile.email,
+                'admin_credentials': {
+                    'email': admin_profile.email,
+                    'password': admin_password,
+                    'employee_id': emp_id,
+                    'full_name': admin_profile.full_name,
+                    'supabase_synced': supabase_synced,
+                },
                 'registration': HospitalRegistrationRequestSerializer(reg).data,
             },
             status=status.HTTP_201_CREATED,
@@ -768,3 +821,354 @@ class TenantSettingsView(APIView):
                     setattr(hospital, field, request.data[field])
         hospital.save()
         return Response(HospitalTenantSerializer(hospital).data)
+
+
+class ServedHospitalsMetricsView(APIView):
+    """
+    Privacy-preserving aggregate metrics of all hospitals served on the platform.
+    Accessible ONLY to SUPER_ADMIN / PLATFORM_SUPER_ADMIN.
+    Returns strictly numerical counts (beds, branches, staff accounts, doctors, patients)
+    and subscription plan metadata — ZERO patient PHI or clinical records.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        prof = resolve_user_profile(request)
+        role_name = getattr(request, 'active_role_name', None) or (
+            prof.role.name if prof and prof.role else None
+        )
+        is_allowed = (
+            (prof and getattr(prof, 'is_platform_super_admin', False))
+            or role_name in (RoleEnum.SUPER_ADMIN, 'PLATFORM_SUPER_ADMIN')
+        )
+        if not is_allowed:
+            return Response(
+                {'error': 'Only Super Admin or Platform Super Admin can view served hospital metrics.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        try:
+            from apps.clinical.models import Bed
+        except Exception:
+            Bed = None
+
+        hospitals = Hospital.objects.all().order_by('-created_at')
+        subs_by_hospital = {
+            s.hospital_id: s
+            for s in HospitalSubscription.objects.select_related('plan').all()
+        }
+
+        rows = []
+        total_beds = 0
+        total_branches = 0
+        total_staff = 0
+        total_doctors = 0
+        total_patients = 0
+
+        for h in hospitals:
+            branches_count = Branch.objects.filter(hospital=h, is_active=True).count()
+            staff_count = HospitalMembership.objects.filter(
+                hospital=h, membership_status=MembershipStatus.ACTIVE
+            ).exclude(role__name=RoleEnum.PATIENT).count()
+            doctors_count = HospitalMembership.objects.filter(
+                hospital=h, membership_status=MembershipStatus.ACTIVE, role__name=RoleEnum.DOCTOR
+            ).count()
+            patients_count = PatientProfile.objects.filter(hospital=h).count()
+
+            beds_count = 0
+            if Bed is not None:
+                try:
+                    beds_count = Bed.objects.filter(ward__branch__hospital=h).count()
+                except Exception:
+                    beds_count = 0
+
+            sub = subs_by_hospital.get(h.id)
+            plan = (sub.plan if sub and sub.plan else None) or getattr(h, 'subscription_plan', None)
+            plan_name = plan.name if plan else 'Standard'
+            plan_tier = plan.tier if plan else 'CUSTOM'
+            plan_price = float(plan.price_amount) if plan and plan.price_amount is not None else 0.0
+            max_beds = plan.max_beds if plan else None
+            max_users = plan.max_users if plan else None
+
+            total_beds += beds_count
+            total_branches += branches_count
+            total_staff += staff_count
+            total_doctors += doctors_count
+            total_patients += patients_count
+
+            admin_memberships = HospitalMembership.objects.select_related(
+                'user_profile', 'user_profile__staff_profile'
+            ).filter(
+                hospital=h,
+                role__name=RoleEnum.HOSPITAL_ADMIN,
+            )
+            hospital_admins = [
+                {
+                    'id': str(m.user_profile.id),
+                    'full_name': m.user_profile.full_name,
+                    'email': m.user_profile.email,
+                    'phone_number': m.user_profile.phone_number or '',
+                    'employee_id': m.employee_id or getattr(getattr(m.user_profile, 'staff_profile', None), 'employee_id', ''),
+                    'status': m.membership_status,
+                    'is_active': m.user_profile.is_active,
+                }
+                for m in admin_memberships
+            ]
+
+            rows.append({
+                'id': str(h.id),
+                'name': h.name,
+                'code': h.code,
+                'hospital_type': h.hospital_type,
+                'city': h.city or '',
+                'state': h.state or '',
+                'status': h.status,
+                'plan_name': plan_name,
+                'plan_tier': plan_tier,
+                'plan_price': plan_price,
+                'subscription_status': sub.status if sub else 'ACTIVE',
+                'expires_at': sub.end_date.isoformat() if sub and getattr(sub, 'end_date', None) else None,
+                'branches_count': branches_count,
+                'beds_count': beds_count,
+                'max_beds': max_beds,
+                'staff_accounts_count': staff_count,
+                'max_users': max_users,
+                'doctors_count': doctors_count,
+                'patients_count': patients_count,
+                'hospital_admins': hospital_admins,
+                'created_at': h.created_at.isoformat() if h.created_at else None,
+            })
+
+        return Response({
+            'summary': {
+                'total_hospitals': len(rows),
+                'active_hospitals': sum(1 for r in rows if r['status'] == HospitalStatus.ACTIVE),
+                'pending_hospitals': sum(1 for r in rows if r['status'] == HospitalStatus.PENDING),
+                'suspended_hospitals': sum(1 for r in rows if r['status'] == HospitalStatus.SUSPENDED),
+                'total_beds': total_beds,
+                'total_branches': total_branches,
+                'total_staff_accounts': total_staff,
+                'total_doctors': total_doctors,
+                'total_patients': total_patients,
+            },
+            'hospitals': rows,
+        }, status=status.HTTP_200_OK)
+
+
+class SuperAdminRegisterHospitalWithAdminView(APIView):
+    """
+    Direct Super Admin endpoint to register a new Hospital AND permanently create
+    its dedicated Hospital Admin account with unique login credentials in one atomic step.
+    """
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+        if not _is_super_admin_or_platform(request):
+            return Response(
+                {'error': 'Only Super Admin or Platform Super Admin can register hospitals and create Hospital Admin accounts.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        data = request.data
+        hospital_name = (data.get('hospital_name') or data.get('name') or '').strip()
+        admin_email = (data.get('admin_email') or '').strip().lower()
+        admin_first_name = (data.get('admin_first_name') or '').strip()
+        admin_last_name = (data.get('admin_last_name') or '').strip()
+        admin_phone = (data.get('admin_phone') or data.get('contact_phone') or '').strip()
+
+        if not hospital_name:
+            return Response({'error': 'hospital_name is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not admin_email:
+            return Response({'error': 'admin_email is required to create the Hospital Admin account.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not admin_first_name:
+            return Response({'error': 'admin_first_name is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Enforce unique credentials: admin_email must not already belong to another account
+        if UserProfile.objects.filter(email__iexact=admin_email).exists():
+            return Response(
+                {'error': f"An account with email '{admin_email}' already exists. Please use a unique email for this Hospital Admin."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from django.contrib.auth import get_user_model
+        from apps.authentication.supabase_admin import (
+            create_or_update_supabase_user,
+            generate_secure_password,
+        )
+
+        # Resolve subscription plan
+        plan_id = data.get('plan_id') or data.get('requested_plan')
+        plan = None
+        if plan_id:
+            plan = SubscriptionPlan.objects.filter(id=plan_id).first() or SubscriptionPlan.objects.filter(code=str(plan_id)).first()
+        if not plan:
+            plan = SubscriptionPlan.objects.filter(code='PRO').first() or SubscriptionPlan.objects.first()
+
+        # 1. Create Hospital Tenant
+        hosp_code = _generate_hospital_code(hospital_name)
+        hospital = Hospital.objects.create(
+            name=hospital_name,
+            code=hosp_code,
+            legal_name=(data.get('legal_name') or hospital_name).strip(),
+            hospital_type=(data.get('hospital_type') or 'MULTI_SPECIALTY').strip(),
+            registration_number=(data.get('registration_number') or '').strip(),
+            contact_email=(data.get('contact_email') or admin_email).strip().lower(),
+            contact_phone=(data.get('contact_phone') or admin_phone or '').strip(),
+            address_line1=(data.get('address') or data.get('address_line1') or '')[:255],
+            city=(data.get('city') or '').strip(),
+            state=(data.get('state') or '').strip(),
+            postal_code=(data.get('postal_code') or '000000').strip(),
+            country=(data.get('country') or 'India').strip(),
+            status=HospitalStatus.ACTIVE,
+            subscription_plan=plan,
+            bed_capacity=int(data.get('bed_capacity') or data.get('number_of_beds') or 50),
+            branch_limit=max(int(data.get('branch_limit') or data.get('number_of_branches') or 1), plan.max_branches if plan else 1),
+            onboarding_completed=True,
+        )
+
+        # 2. Create Main Branch + Starter Departments
+        main_branch = Branch.objects.create(
+            hospital=hospital,
+            name=f"{hospital_name} - Main Branch",
+            code=f"{hosp_code}-MAIN",
+            is_main_branch=True,
+            phone=hospital.contact_phone,
+            email=hospital.contact_email,
+            address_line1=hospital.address_line1,
+            city=hospital.city,
+            state=hospital.state,
+            postal_code=hospital.postal_code,
+            country=hospital.country,
+        )
+        starter_depts = [
+            ('General Medicine', f'{hosp_code}-MED'),
+            ('Emergency & Casualty', f'{hosp_code}-EMER'),
+            ('Administration', f'{hosp_code}-ADMIN'),
+            ('Pharmacy', f'{hosp_code}-PHARM'),
+            ('Laboratory & Pathology', f'{hosp_code}-LAB'),
+        ]
+        admin_dept = None
+        for d_name, d_code in starter_depts:
+            d = Department.objects.create(hospital=hospital, branch=main_branch, name=d_name, code=d_code)
+            if d_name == 'Administration':
+                admin_dept = d
+
+        # 3. Create Subscription (including required_modules if specified)
+        today = timezone.localdate()
+        required_modules = data.get('required_modules') or []
+        if not isinstance(required_modules, list):
+            required_modules = []
+        if plan:
+            HospitalSubscription.objects.create(
+                hospital=hospital,
+                plan=plan,
+                status=SubscriptionStatus.ACTIVE,
+                billing_cycle=plan.billing_cycle,
+                start_date=today,
+                expiry_date=today + timedelta(days=365),
+                custom_enabled_modules=required_modules,
+                notes='Provisioned directly by Super Admin with linked Hospital Admin.',
+            )
+
+        # 4. Create Permanently Linked HOSPITAL_ADMIN Account (Supabase Auth + Django + HMS)
+        hosp_prefix = ''.join(ch for ch in hospital_name.split()[0] if ch.isalnum())[:12].capitalize() or 'Hospital'
+        admin_password = (data.get('admin_password') or '').strip() or generate_secure_password(hosp_prefix)
+        admin_role, _ = Role.objects.get_or_create(
+            name=RoleEnum.HOSPITAL_ADMIN,
+            defaults={'display_name': 'Hospital Administrator'},
+        )
+
+        supabase_uid, supabase_synced = create_or_update_supabase_user(
+            email=admin_email,
+            password=admin_password,
+            first_name=admin_first_name,
+            last_name=admin_last_name or 'Admin',
+            role=RoleEnum.HOSPITAL_ADMIN,
+        )
+
+        DjangoUser = get_user_model()
+        dj_user, _ = DjangoUser.objects.get_or_create(
+            username=str(supabase_uid),
+            defaults={
+                'email': admin_email,
+                'first_name': admin_first_name,
+                'last_name': admin_last_name or 'Admin',
+                'is_active': True,
+            },
+        )
+        dj_user.email = admin_email
+        dj_user.set_password(admin_password)
+        dj_user.save()
+
+        admin_profile = UserProfile.objects.create(
+            supabase_user_id=supabase_uid,
+            email=admin_email,
+            first_name=admin_first_name,
+            last_name=admin_last_name or 'Admin',
+            phone_number=admin_phone,
+            role=admin_role,
+            is_verified=True,
+            is_active=True,
+        )
+
+        emp_id = f"ADM-{hosp_code}"
+        suffix = 1
+        while StaffProfile.objects.filter(employee_id=emp_id).exists():
+            emp_id = f"ADM-{hosp_code}-{suffix}"
+            suffix += 1
+
+        StaffProfile.objects.create(
+            user_profile=admin_profile,
+            hospital=hospital,
+            branch=main_branch,
+            department=admin_dept,
+            employee_id=emp_id,
+            designation='Hospital Administrator',
+            status=StaffStatus.ACTIVE,
+            is_on_duty=True,
+            joining_date=today,
+        )
+
+        HospitalMembership.objects.create(
+            hospital=hospital,
+            user_profile=admin_profile,
+            role=admin_role,
+            branch=main_branch,
+            department=admin_dept,
+            employee_id=emp_id,
+            membership_status=MembershipStatus.ACTIVE,
+            is_primary=True,
+        )
+
+        _record_platform_audit(
+            request,
+            action='HOSPITAL_AND_ADMIN_CREATED',
+            entity_type='Hospital',
+            entity_id=hospital.id,
+            target_hospital=hospital,
+            details={
+                'hospital_code': hosp_code,
+                'admin_email': admin_email,
+                'admin_employee_id': emp_id,
+                'plan': plan.code if plan else None,
+            },
+        )
+
+        return Response(
+            {
+                'status': 'created',
+                'hospital': HospitalTenantSerializer(hospital).data,
+                'main_branch': {'id': str(main_branch.id), 'name': main_branch.name, 'code': main_branch.code},
+                'admin_credentials': {
+                    'id': str(admin_profile.id),
+                    'full_name': admin_profile.full_name,
+                    'email': admin_email,
+                    'password': admin_password,
+                    'employee_id': emp_id,
+                    'role': RoleEnum.HOSPITAL_ADMIN,
+                    'supabase_synced': supabase_synced,
+                },
+            },
+            status=status.HTTP_201_CREATED,
+        )

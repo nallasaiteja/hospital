@@ -260,7 +260,9 @@ class EmergencyActionView(views.APIView):
                     admitting_doctor=doctor,
                     requesting_doctor=encounter.attending_doctor or doctor,
                     initial_diagnosis=f"Emergency Admission: {encounter.chief_complaint}",
-                    status=AdmissionStatus.REQUESTED
+                    status=AdmissionStatus.REQUESTED,
+                    referred_by_doctor=(request.data.get('referred_by_doctor') or getattr(encounter.patient, 'referred_by_doctor', '') or '').strip(),
+                    referred_by_phone=(request.data.get('referred_by_phone') or getattr(encounter.patient, 'referred_by_phone', '') or '').strip(),
                 )
                 encounter.linked_admission = admission
                 encounter.status = EmergencyStatus.TRANSFERRED_TO_IPD
@@ -381,6 +383,13 @@ class InpatientAdmissionViewSet(viewsets.ModelViewSet):
                 allocated_bed.save(update_fields=['status'])
                 adm_status = AdmissionStatus.ADMITTED
 
+            ref_doc = (request.data.get('referred_by_doctor') or getattr(patient, 'referred_by_doctor', '') or '').strip()
+            ref_phone = (request.data.get('referred_by_phone') or getattr(patient, 'referred_by_phone', '') or '').strip()
+            if ref_doc and not patient.referred_by_doctor:
+                patient.referred_by_doctor = ref_doc
+                patient.referred_by_phone = ref_phone
+                patient.save(update_fields=['referred_by_doctor', 'referred_by_phone'])
+
             admission = InpatientAdmission.objects.create(
                 admission_number=adm_number,
                 patient=patient,
@@ -394,7 +403,9 @@ class InpatientAdmissionViewSet(viewsets.ModelViewSet):
                 initial_diagnosis=initial_diagnosis,
                 status=adm_status,
                 admission_deposit=admission_deposit,
-                admission_date=timezone.now()
+                admission_date=timezone.now(),
+                referred_by_doctor=ref_doc,
+                referred_by_phone=ref_phone,
             )
 
             # Auto-create initial Inpatient Invoice

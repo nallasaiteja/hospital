@@ -129,6 +129,11 @@ class HospitalMembership(BaseUUIDModel):
         db_index=True,
     )
     is_primary = models.BooleanField(default=False)
+    custom_allowed_modules = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Optional per-employee module overrides. None = default role modules; list of module keys = exact enabled modules.",
+    )
 
     class Meta:
         db_table = 'hms_hospital_memberships'
@@ -168,6 +173,11 @@ class StaffProfile(BaseUUIDModel):
     status = models.CharField(max_length=20, choices=StaffStatus.choices, default=StaffStatus.ACTIVE)
     is_on_duty = models.BooleanField(default=True)
     joining_date = models.DateField(null=True, blank=True)
+    custom_allowed_modules = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Optional per-employee module overrides. None = default role modules; list of module keys = exact enabled modules.",
+    )
 
     class Meta:
         db_table = 'hms_staff_profiles'
@@ -247,6 +257,16 @@ class PatientProfile(BaseUUIDModel):
     social_history = models.TextField(blank=True)
     insurance_provider = models.CharField(max_length=150, blank=True)
     insurance_policy_number = models.CharField(max_length=100, blank=True)
+    referred_by_doctor = models.CharField(
+        max_length=150,
+        blank=True,
+        help_text="Name of referring doctor or clinic",
+    )
+    referred_by_phone = models.CharField(
+        max_length=25,
+        blank=True,
+        help_text="Contact phone number of referring doctor",
+    )
 
     class Meta:
         db_table = 'hms_patient_profiles'

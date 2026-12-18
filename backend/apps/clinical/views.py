@@ -189,6 +189,13 @@ class AppointmentViewSet(viewsets.ModelViewSet):
                 token = f"Token #{daily_count + 1}"
                 apt_number = f"APT-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
 
+                ref_doc = (request.data.get('referred_by_doctor') or getattr(patient, 'referred_by_doctor', '') or '').strip()
+                ref_phone = (request.data.get('referred_by_phone') or getattr(patient, 'referred_by_phone', '') or '').strip()
+                if ref_doc and not patient.referred_by_doctor:
+                    patient.referred_by_doctor = ref_doc
+                    patient.referred_by_phone = ref_phone
+                    patient.save(update_fields=['referred_by_doctor', 'referred_by_phone'])
+
                 appointment = Appointment.objects.create(
                     appointment_number=apt_number,
                     patient=patient,
@@ -200,7 +207,9 @@ class AppointmentViewSet(viewsets.ModelViewSet):
                     token_number=token,
                     reason_for_visit=reason,
                     booking_source='FRONT_DESK',
-                    status=AppointmentStatus.SCHEDULED
+                    status=AppointmentStatus.SCHEDULED,
+                    referred_by_doctor=ref_doc,
+                    referred_by_phone=ref_phone,
                 )
 
                 settlement = settle_opd_appointment_and_payment(

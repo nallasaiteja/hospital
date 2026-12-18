@@ -8,10 +8,13 @@ from apps.authentication.views import (
     RoleListView,
     UserPreferencesView,
     StaffDutyStatusToggleView,
+    LogoutSessionView,
+    ChangePasswordView,
 )
 from apps.authentication.rbac_views import (
     UserManagementListView,
     UserManagementDetailView,
+    StaffPasswordResetView,
     RolePermissionsDetailView,
     PermissionsListView,
     FinancialApprovalPolicyView,
@@ -27,6 +30,8 @@ app_name = 'authentication'
 urlpatterns = [
     # Session & Identity
     path('me/', CurrentUserView.as_view(), name='current-user'),
+    path('logout/', LogoutSessionView.as_view(), name='logout-session'),
+    path('change-password/', ChangePasswordView.as_view(), name='change-password'),
     path('switch-hospital/', SwitchHospitalView.as_view(), name='switch-hospital'),
     path('preferences/', UserPreferencesView.as_view(), name='user-preferences'),
     path('duty-status/', StaffDutyStatusToggleView.as_view(), name='staff-duty-status-toggle'),
@@ -39,6 +44,7 @@ urlpatterns = [
     # User & Permission Administration
     path('users/', UserManagementListView.as_view(), name='user-list'),
     path('users/<uuid:pk>/', UserManagementDetailView.as_view(), name='user-detail'),
+    path('users/<uuid:pk>/reset-password/', StaffPasswordResetView.as_view(), name='staff-password-reset'),
     path('roles/', RoleListView.as_view(), name='role-list'),
     path('roles/<str:pk>/permissions/', RolePermissionsDetailView.as_view(), name='role-permissions'),
     path('permissions/', PermissionsListView.as_view(), name='permissions-list'),

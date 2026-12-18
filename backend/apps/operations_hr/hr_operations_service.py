@@ -1666,7 +1666,7 @@ class HROperationsService:
         emp_id = data.get('employee_id') or f"EMP-{total_staff:04d}"
 
         # Create or fetch UserProfile
-        email = data.get('email', f"{emp_id.lower()}@aurahospital.com")
+        email = data.get('email', f"{emp_id.lower()}@meruguhmis.com")
         user_profile, _ = UserProfile.objects.get_or_create(
             email=email,
             defaults={

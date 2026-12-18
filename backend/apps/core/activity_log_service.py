@@ -25,7 +25,12 @@ from apps.authentication.models import UserProfile, RoleEnum
 from apps.authentication.rbac_matrix import AUDIT_LOG_CATEGORY_MAP
 
 
-SENSITIVE_KEYS = {'password', 'token', 'secret', 'key', 'authorization', 'cvv', 'pin'}
+SENSITIVE_KEYS = {
+    'password', 'token', 'secret', 'key', 'authorization', 'cvv', 'pin',
+    'patient_name', 'full_name', 'phone', 'phone_number', 'address',
+    'diagnosis', 'symptoms', 'dob', 'date_of_birth', 'abha', 'aadhaar',
+    'allergies', 'clinical_notes', 'chief_complaint', 'visit_details',
+}
 
 
 def _sanitize_payload(data):
@@ -176,57 +181,77 @@ class ActivityLogService:
             return qs.none()
 
         role_name = prof.role.name
+        active_m = getattr(request, 'active_membership', None)
+        if active_m and active_m.role:
+            role_name = active_m.role.name
         staff = getattr(prof, 'staff_profile', None)
 
-        # 1. Super Admin & Auditor -> Full enterprise visibility
-        if role_name in [RoleEnum.SUPER_ADMIN, RoleEnum.AUDITOR]:
+        # 1. Platform / Top-level Super Admin -> Full cross-hospital visibility
+        if role_name in [RoleEnum.SUPER_ADMIN, RoleEnum.PLATFORM_SUPER_ADMIN] or getattr(request, 'is_platform_super_admin', False):
             return qs
 
-        # 2. Branch Manager / Hospital Admin -> All operational logs for their assigned branch
-        if role_name in [RoleEnum.BRANCH_MANAGER, RoleEnum.HOSPITAL_ADMIN]:
+        # Enforce strict hospital boundary for EVERY hospital-level role (never leak null-branch or foreign-hospital entries)
+        own_hospital_id = (
+            (active_m.hospital_id if active_m and active_m.hospital_id else None)
+            or (staff.hospital_id if staff and staff.hospital_id else None)
+            or getattr(request, 'active_hospital_id', None)
+        )
+        if not own_hospital_id:
+            return qs.filter(Q(actor_user_id=prof.supabase_user_id) | Q(actor_email=prof.email))
+
+        qs = qs.filter(branch__hospital_id=own_hospital_id)
+
+        # 2. Hospital Admin, Auditor & Branch Manager -> Strictly their own hospital's logs
+        if role_name in [RoleEnum.HOSPITAL_ADMIN, RoleEnum.AUDITOR]:
+            return qs
+
+        if role_name == RoleEnum.BRANCH_MANAGER:
             if staff and staff.branch_id:
-                return qs.filter(Q(branch_id=staff.branch_id) | Q(branch__isnull=True))
+                return qs.filter(branch_id=staff.branch_id)
             return qs
 
-        # 3. Department Head -> Logs for their assigned department (or actors in their department)
+        # 3. Department Head -> Logs for their assigned department within their hospital
         if role_name == RoleEnum.DEPARTMENT_HEAD:
             if staff and staff.department_id:
                 dept_staff_emails = list(
-                    UserProfile.objects.filter(staff_profile__department_id=staff.department_id).values_list('email', flat=True)
+                    UserProfile.objects.filter(
+                        staff_profile__department_id=staff.department_id,
+                        staff_profile__hospital_id=own_hospital_id,
+                    ).values_list('email', flat=True)
                 )
                 dept_name = staff.department.name if staff.department else ''
                 q_filter = Q(actor_email__in=dept_staff_emails)
                 if dept_name:
                     q_filter |= Q(new_values___meta__department_name=dept_name)
                 if staff.branch_id:
-                    qs = qs.filter(Q(branch_id=staff.branch_id) | Q(branch__isnull=True))
+                    qs = qs.filter(branch_id=staff.branch_id)
                 return qs.filter(q_filter)
             return qs.filter(actor_email=prof.email)
 
-        # 4. HR Manager -> HR category logs within their branch
+        # 4. HR Manager -> HR category logs within their hospital & branch
         if role_name == RoleEnum.HR_MANAGER:
             if staff and staff.branch_id:
-                qs = qs.filter(Q(branch_id=staff.branch_id) | Q(branch__isnull=True))
+                qs = qs.filter(branch_id=staff.branch_id)
             hr_keywords = AUDIT_LOG_CATEGORY_MAP['HR'] + ['USER', 'ROLE']
             q_hr = Q(actor_email=prof.email) | Q(new_values___meta__module__in=['HR_PAYROLL', 'USERS_ROLES', 'DOCTORS_NURSING'])
             for kw in hr_keywords:
                 q_hr |= Q(action__icontains=kw) | Q(entity_type__icontains=kw)
             return qs.filter(q_hr)
 
-        # 5. Medical Director -> Clinical category logs within their branch
+        # 5. Medical Director -> Clinical category logs within their hospital & branch
         if role_name == RoleEnum.MEDICAL_DIRECTOR:
             if staff and staff.branch_id:
-                qs = qs.filter(Q(branch_id=staff.branch_id) | Q(branch__isnull=True))
+                qs = qs.filter(branch_id=staff.branch_id)
             clin_keywords = AUDIT_LOG_CATEGORY_MAP['CLINICAL']
             q_clin = Q(actor_email=prof.email)
             for kw in clin_keywords:
                 q_clin |= Q(action__icontains=kw) | Q(entity_type__icontains=kw)
             return qs.filter(q_clin)
 
-        # 6. Finance Manager / Accountant -> Financial category logs within their branch
+        # 6. Finance Manager / Accountant -> Financial category logs within their hospital & branch
         if role_name in [RoleEnum.FINANCE_MANAGER, RoleEnum.ACCOUNTANT]:
             if staff and staff.branch_id:
-                qs = qs.filter(Q(branch_id=staff.branch_id) | Q(branch__isnull=True))
+                qs = qs.filter(branch_id=staff.branch_id)
             fin_keywords = AUDIT_LOG_CATEGORY_MAP['FINANCE']
             q_fin = Q(actor_email=prof.email)
             for kw in fin_keywords:

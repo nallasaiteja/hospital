@@ -370,7 +370,7 @@ export const StaffLoginPage: React.FC = () => {
                     required
                     value={recoveryEmail}
                     onChange={(e) => setRecoveryEmail(e.target.value)}
-                    placeholder="doctor.name@aurahospital.com"
+                    placeholder="doctor.name@meruguhmis.com"
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-500"
                   />
                 </div>

@@ -108,6 +108,8 @@ class Appointment(BaseUUIDModel):
     systemic_examination = models.TextField(blank=True)
     captured_consultation_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     invoice = models.ForeignKey('billing_finance.Invoice', on_delete=models.SET_NULL, null=True, blank=True, related_name='appointment_records')
+    referred_by_doctor = models.CharField(max_length=150, blank=True, help_text="Referring doctor or clinic name for this OPD visit")
+    referred_by_phone = models.CharField(max_length=25, blank=True, help_text="Referring doctor's contact phone number")
 
     class Meta:
         db_table = 'hms_appointments'
@@ -266,6 +268,8 @@ class InpatientAdmission(BaseUUIDModel):
     discharge_medications = models.JSONField(default=list, blank=True)
     follow_up_instructions = models.TextField(blank=True)
     invoice = models.ForeignKey('billing_finance.Invoice', on_delete=models.SET_NULL, null=True, blank=True, related_name='inpatient_records')
+    referred_by_doctor = models.CharField(max_length=150, blank=True, help_text="Referring doctor or clinic name for this IPD admission")
+    referred_by_phone = models.CharField(max_length=25, blank=True, help_text="Referring doctor's contact phone number")
 
     class Meta:
         db_table = 'hms_inpatient_admissions'

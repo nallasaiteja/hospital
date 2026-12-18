@@ -564,6 +564,13 @@ class OPDWalkInRegistrationView(views.APIView):
                 slot_label = f"Walk-in ({now_time_str})"
                 apt_number = f"APT-WI-{today.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
 
+                ref_doc = (data.get('referred_by_doctor') or getattr(patient, 'referred_by_doctor', '') or '').strip()
+                ref_phone = (data.get('referred_by_phone') or getattr(patient, 'referred_by_phone', '') or '').strip()
+                if ref_doc and not patient.referred_by_doctor:
+                    patient.referred_by_doctor = ref_doc
+                    patient.referred_by_phone = ref_phone
+                    patient.save(update_fields=['referred_by_doctor', 'referred_by_phone'])
+
                 appointment = Appointment.objects.create(
                     appointment_number=apt_number,
                     appointment_type=AppointmentType.WALK_IN,
@@ -579,7 +586,9 @@ class OPDWalkInRegistrationView(views.APIView):
                     checked_in_at=timezone.now(),
                     reason_for_visit=reason_for_visit,
                     chief_complaint=chief_complaint,
-                    vitals=vitals
+                    vitals=vitals,
+                    referred_by_doctor=ref_doc,
+                    referred_by_phone=ref_phone,
                 )
 
                 settlement = settle_opd_appointment_and_payment(

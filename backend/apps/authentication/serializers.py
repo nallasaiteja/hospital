@@ -203,6 +203,8 @@ class PatientProfileSerializer(serializers.ModelSerializer):
             'social_history',
             'insurance_provider',
             'insurance_policy_number',
+            'referred_by_doctor',
+            'referred_by_phone',
             'consents_count',
             'documents_count',
             'created_at',
@@ -233,6 +235,8 @@ class PatientProfileInitSerializer(serializers.Serializer):
     chronic_conditions = serializers.ListField(child=serializers.CharField(), required=False, default=list)
     insurance_provider = serializers.CharField(max_length=150, required=False, allow_blank=True)
     insurance_policy_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    referred_by_doctor = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    referred_by_phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
 
     def validate_first_name(self, value):
         return validate_person_name(value, 'First name', allow_blank=True)
@@ -274,6 +278,8 @@ class PatientRegistrationSerializer(serializers.Serializer):
     social_history = serializers.CharField(required=False, allow_blank=True)
     insurance_provider = serializers.CharField(max_length=150, required=False, allow_blank=True)
     insurance_policy_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    referred_by_doctor = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    referred_by_phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
     # Optional initial consent
     initial_consent_type = serializers.ChoiceField(choices=ConsentType.choices, required=False, allow_blank=True)
     initial_consent_notes = serializers.CharField(required=False, allow_blank=True)
@@ -329,6 +335,12 @@ class StaffProvisioningSerializer(serializers.Serializer):
     medical_license_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
     qualification = serializers.CharField(max_length=200, required=False, allow_blank=True)
     consultation_fee = serializers.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+    password = serializers.CharField(max_length=128, required=False, allow_blank=True)
+    allowed_modules = serializers.ListField(
+        child=serializers.CharField(max_length=50),
+        required=False,
+        allow_null=True,
+    )
 
     def validate_branch_id(self, value):
         if not Branch.objects.filter(id=value, is_active=True).exists():
@@ -465,12 +477,24 @@ class SecurityAuditEventSerializer(serializers.ModelSerializer):
 
 
 class UserManagementUpdateSerializer(serializers.Serializer):
+    first_name = serializers.CharField(required=False, max_length=100)
+    last_name = serializers.CharField(required=False, max_length=100)
+    phone_number = serializers.CharField(required=False, max_length=25, allow_blank=True)
     role = serializers.CharField(required=False)
     role_name = serializers.CharField(required=False)
     is_active = serializers.BooleanField(required=False)
+    staff_status = serializers.ChoiceField(
+        choices=[('ACTIVE', 'Active'), ('ON_LEAVE', 'On Leave'), ('SUSPENDED', 'Suspended'), ('RESIGNED', 'Resigned')],
+        required=False,
+    )
     branch_id = serializers.UUIDField(required=False, allow_null=True)
     department_id = serializers.UUIDField(required=False, allow_null=True)
     designation = serializers.CharField(required=False, max_length=120)
+    allowed_modules = serializers.ListField(
+        child=serializers.CharField(max_length=50),
+        required=False,
+        allow_null=True,
+    )
 
     def validate(self, attrs):
         if 'role' in attrs and 'role_name' not in attrs:

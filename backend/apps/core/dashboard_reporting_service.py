@@ -96,8 +96,39 @@ class DashboardReportingService:
     # 1. HOSPITAL ADMINISTRATION DASHBOARD (§21.3)
     # =========================================================================
 
+    @staticmethod
+    def _scope_qs(qs, hospital_id=None, branch_id=None):
+        """
+        Strictly scopes any QuerySet to the active hospital (and optional branch).
+        Prevents cross-hospital data leakage when 'All Hospital Branches' is selected.
+        """
+        field_names = {f.name for f in qs.model._meta.get_fields()}
+        if hospital_id:
+            if 'hospital' in field_names:
+                qs = qs.filter(hospital_id=hospital_id)
+            elif 'branch' in field_names:
+                qs = qs.filter(branch__hospital_id=hospital_id)
+            elif 'ward' in field_names:
+                qs = qs.filter(ward__branch__hospital_id=hospital_id)
+            elif 'primary_branch' in field_names:
+                qs = qs.filter(primary_branch__hospital_id=hospital_id)
+            elif 'invoice' in field_names:
+                qs = qs.filter(invoice__hospital_id=hospital_id)
+            elif 'loan' in field_names:
+                qs = qs.filter(loan__hospital_id=hospital_id)
+        if branch_id:
+            if 'branch' in field_names:
+                qs = qs.filter(branch_id=branch_id)
+            elif 'ward' in field_names:
+                qs = qs.filter(ward__branch_id=branch_id)
+            elif 'primary_branch' in field_names:
+                qs = qs.filter(primary_branch_id=branch_id)
+            elif 'invoice' in field_names:
+                qs = qs.filter(invoice__branch_id=branch_id)
+        return qs
+
     @classmethod
-    def get_admin_dashboard(cls, branch_id=None, department_id=None, from_date=None, to_date=None):
+    def get_admin_dashboard(cls, hospital_id=None, branch_id=None, department_id=None, from_date=None, to_date=None):
         """
         Calculates all 8 required metrics for the Hospital Administration Dashboard:
         1. Today's OPD registrations (using hospital configured timezone).
@@ -113,9 +144,7 @@ class DashboardReportingService:
         start_date, end_date, start_dt, end_dt = cls.parse_date_filters(from_date, to_date)
 
         # 1. Today's OPD Registrations (using hospital timezone)
-        opd_qs = Appointment.objects.filter(appointment_date=today)
-        if branch_id:
-            opd_qs = opd_qs.filter(branch_id=branch_id)
+        opd_qs = cls._scope_qs(Appointment.objects.filter(appointment_date=today), hospital_id, branch_id)
         if department_id:
             opd_qs = opd_qs.filter(department_id=department_id)
         today_opd_count = opd_qs.count()
@@ -126,20 +155,20 @@ class DashboardReportingService:
         opd_waiting = opd_qs.filter(status__in=[AppointmentStatus.SCHEDULED, AppointmentStatus.CHECKED_IN]).count()
 
         # 2. Current Inpatient Census (Active admissions, strictly excluding discharged)
-        ipd_qs = InpatientAdmission.objects.filter(
-            status__in=[AdmissionStatus.ADMITTED, AdmissionStatus.AWAITING_DISCHARGE],
-            discharge_date__isnull=True
+        ipd_qs = cls._scope_qs(
+            InpatientAdmission.objects.filter(
+                status__in=[AdmissionStatus.ADMITTED, AdmissionStatus.AWAITING_DISCHARGE],
+                discharge_date__isnull=True
+            ),
+            hospital_id,
+            branch_id,
         )
-        if branch_id:
-            ipd_qs = ipd_qs.filter(branch_id=branch_id)
         if department_id:
             ipd_qs = ipd_qs.filter(bed__ward__department_id=department_id)
         current_inpatient_census = ipd_qs.count()
 
         # 3. Available Beds and Occupied Beds (following bed-management rules)
-        bed_qs = Bed.objects.select_related('ward')
-        if branch_id:
-            bed_qs = bed_qs.filter(ward__branch_id=branch_id)
+        bed_qs = cls._scope_qs(Bed.objects.select_related('ward'), hospital_id, branch_id)
         if department_id:
             bed_qs = bed_qs.filter(ward__department_id=department_id)
 
@@ -151,9 +180,7 @@ class DashboardReportingService:
         occupancy_rate_pct = round((Decimal(occupied_beds) / Decimal(total_beds) * Decimal('100.0')), 1) if total_beds > 0 else Decimal('0.0')
 
         # 4. Emergency Visits (within date range)
-        er_qs = EmergencyEncounter.objects.filter(arrival_time__range=[start_dt, end_dt])
-        if branch_id:
-            er_qs = er_qs.filter(branch_id=branch_id)
+        er_qs = cls._scope_qs(EmergencyEncounter.objects.filter(arrival_time__range=[start_dt, end_dt]), hospital_id, branch_id)
         emergency_visits_count = er_qs.count()
         er_resuscitation = er_qs.filter(triage_acuity=TriageAcuity.RED).count()
         er_urgent = er_qs.filter(triage_acuity=TriageAcuity.YELLOW).count()
@@ -167,28 +194,30 @@ class DashboardReportingService:
             LabOrderStatus.AWAITING_VALIDATION,
             LabOrderStatus.AWAITING_APPROVAL,
         ]
-        lab_qs = LabOrder.objects.filter(status__in=lab_pending_statuses)
-        if branch_id:
-            lab_qs = lab_qs.filter(branch_id=branch_id)
+        lab_qs = cls._scope_qs(LabOrder.objects.filter(status__in=lab_pending_statuses), hospital_id, branch_id)
         pending_diagnostic_reports = lab_qs.count()
         critical_diagnostic_alerts = lab_qs.filter(is_critical=True).count()
 
         # 6. Pending Patient Discharges (active admissions undergoing discharge clearance)
-        pending_discharge_qs = InpatientAdmission.objects.filter(
-            status=AdmissionStatus.AWAITING_DISCHARGE,
-            discharge_date__isnull=True
+        pending_discharge_qs = cls._scope_qs(
+            InpatientAdmission.objects.filter(
+                status=AdmissionStatus.AWAITING_DISCHARGE,
+                discharge_date__isnull=True
+            ),
+            hospital_id,
+            branch_id,
         )
-        if branch_id:
-            pending_discharge_qs = pending_discharge_qs.filter(branch_id=branch_id)
         pending_discharges_count = pending_discharge_qs.count()
 
         # 7. Revenue and Collections
         # Revenue: Calculated from valid, posted non-cancelled invoices in date range
-        inv_qs = Invoice.objects.exclude(status=InvoiceStatus.CANCELLED).filter(
-            invoice_date__range=[start_date, end_date]
+        inv_qs = cls._scope_qs(
+            Invoice.objects.exclude(status=InvoiceStatus.CANCELLED).filter(
+                invoice_date__range=[start_date, end_date]
+            ),
+            hospital_id,
+            branch_id,
         )
-        if branch_id:
-            inv_qs = inv_qs.filter(branch_id=branch_id)
         
         revenue_aggregate = inv_qs.aggregate(
             total_rev=models.Sum('total_amount'),
@@ -199,9 +228,7 @@ class DashboardReportingService:
         posted_revenue = revenue_aggregate['total_rev'] or Decimal('0.00')
 
         # Collections: Actual successful receipts settled in date range
-        pay_qs = Payment.objects.filter(payment_date__range=[start_dt, end_dt])
-        if branch_id:
-            pay_qs = pay_qs.filter(branch_id=branch_id)
+        pay_qs = cls._scope_qs(Payment.objects.filter(payment_date__range=[start_dt, end_dt]), hospital_id, branch_id)
         
         collections_aggregate = pay_qs.aggregate(total_collected=models.Sum('amount'))
         total_collections = collections_aggregate['total_collected'] or Decimal('0.00')
@@ -212,9 +239,11 @@ class DashboardReportingService:
         ).order_by('-total')
 
         # 8. Outstanding Receivables (unpaid balances on valid invoices)
-        ar_qs = Invoice.objects.filter(status__in=[InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID])
-        if branch_id:
-            ar_qs = ar_qs.filter(branch_id=branch_id)
+        ar_qs = cls._scope_qs(
+            Invoice.objects.filter(status__in=[InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID]),
+            hospital_id,
+            branch_id,
+        )
         
         ar_aggregate = ar_qs.aggregate(total_ar=models.Sum('balance_amount'))
         outstanding_receivables = ar_aggregate['total_ar'] or Decimal('0.00')
@@ -264,15 +293,15 @@ class DashboardReportingService:
     # =========================================================================
 
     @classmethod
-    def get_finance_dashboard(cls, branch_id=None, from_date=None, to_date=None):
+    def get_finance_dashboard(cls, hospital_id=None, branch_id=None, from_date=None, to_date=None):
         """
         Integrates with General Ledger, Chart of Accounts, Bank Accounts,
-        Investments, and Loans to provide fully reconciled financial indicators.
+        Investments, and Loans to provide fully reconciled, hospital-scoped financial indicators.
         """
         start_date, end_date, start_dt, end_dt = cls.parse_date_filters(from_date, to_date)
 
-        # 1. Bank and Cash Balances
-        bank_qs = BankAccount.objects.all()
+        # 1. Bank and Cash Balances (strictly scoped to active hospital)
+        bank_qs = cls._scope_qs(BankAccount.objects.all(), hospital_id, branch_id)
         
         bank_balances_list = []
         total_bank_cash_balance = Decimal('0.00')
@@ -289,56 +318,72 @@ class DashboardReportingService:
             total_bank_cash_balance += b.current_balance
 
         # 2. Patient and Insurance Receivables
-        # Patient AR:
-        patient_ar_qs = Invoice.objects.filter(status__in=[InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID])
-        if branch_id:
-            patient_ar_qs = patient_ar_qs.filter(branch_id=branch_id)
+        patient_ar_qs = cls._scope_qs(
+            Invoice.objects.filter(status__in=[InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID]),
+            hospital_id,
+            branch_id,
+        )
         patient_ar = patient_ar_qs.aggregate(total=models.Sum('balance_amount'))['total'] or Decimal('0.00')
 
-        # Insurance AR:
-        claim_qs = InsuranceClaim.objects.exclude(status__in=[ClaimStatus.SETTLED, ClaimStatus.REJECTED])
+        claim_qs = cls._scope_qs(
+            InsuranceClaim.objects.exclude(status__in=[ClaimStatus.SETTLED, ClaimStatus.REJECTED]),
+            hospital_id,
+            branch_id,
+        )
         insurance_ar = claim_qs.aggregate(total=models.Sum('claim_amount'))['total'] or Decimal('0.00')
         total_receivables = patient_ar + insurance_ar
 
         # 3. Supplier Payables (Accounts Payable)
-        supp_inv_qs = SupplierInvoice.objects.filter(payment_status__in=['UNPAID', 'PARTIALLY_PAID'])
-        if branch_id:
-            supp_inv_qs = supp_inv_qs.filter(branch_id=branch_id)
+        supp_inv_qs = cls._scope_qs(
+            SupplierInvoice.objects.filter(payment_status__in=['UNPAID', 'PARTIALLY_PAID']),
+            hospital_id,
+            branch_id,
+        )
         
         supplier_payables = Decimal('0.00')
         for sinv in supp_inv_qs:
             supplier_payables += (sinv.total_amount - sinv.paid_amount)
 
         # 4. Monthly Revenue and Operating Expenses (from GL journal line items)
-        today = cls.get_hospital_today()
+        today = cls.get_hospital_today(branch_id)
         month_start = today.replace(day=1)
-        month_start_dt = timezone.make_aware(datetime.combine(month_start, time.min))
-        month_end_dt = timezone.make_aware(datetime.combine(today, time.max))
 
-        # Check General Ledger entries for monthly revenue (Debit/Credit on accounts categorized as REVENUE vs EXPENSE)
-        rev_lines = JournalLineItem.objects.filter(
-            journal_entry__entry_date__range=[month_start, today],
-            journal_entry__status='POSTED',
-            account__category__category_type='REVENUE'
+        rev_lines = cls._scope_qs(
+            JournalLineItem.objects.filter(
+                journal_entry__entry_date__range=[month_start, today],
+                journal_entry__status='POSTED',
+                account__category__category_type='REVENUE'
+            ),
+            hospital_id,
+            branch_id,
         )
-        exp_lines = JournalLineItem.objects.filter(
-            journal_entry__entry_date__range=[month_start, today],
-            journal_entry__status='POSTED',
-            account__category__category_type='EXPENSE'
+        exp_lines = cls._scope_qs(
+            JournalLineItem.objects.filter(
+                journal_entry__entry_date__range=[month_start, today],
+                journal_entry__status='POSTED',
+                account__category__category_type='EXPENSE'
+            ),
+            hospital_id,
+            branch_id,
         )
 
         gl_monthly_revenue = rev_lines.aggregate(tot=models.Sum('credit_amount'))['tot'] or Decimal('0.00')
         gl_monthly_expense = exp_lines.aggregate(tot=models.Sum('debit_amount'))['tot'] or Decimal('0.00')
 
-        # If GL journal entries are not yet posted for the month, calculate operational revenue from invoices and expenses from payroll/purchases
         if gl_monthly_revenue == Decimal('0.00'):
-            gl_monthly_revenue = Invoice.objects.exclude(status=InvoiceStatus.CANCELLED).filter(
-                invoice_date__range=[month_start, today]
+            gl_monthly_revenue = cls._scope_qs(
+                Invoice.objects.exclude(status=InvoiceStatus.CANCELLED).filter(
+                    invoice_date__range=[month_start, today]
+                ),
+                hospital_id,
+                branch_id,
             ).aggregate(tot=models.Sum('total_amount'))['tot'] or Decimal('0.00')
 
         if gl_monthly_expense == Decimal('0.00'):
-            payroll_exp = PayrollPeriod.objects.filter(
-                month=today.month, year=today.year
+            payroll_exp = cls._scope_qs(
+                PayrollPeriod.objects.filter(month=today.month, year=today.year),
+                hospital_id,
+                branch_id,
             ).aggregate(tot=models.Sum('total_gross'))['tot'] or Decimal('0.00')
             gl_monthly_expense = payroll_exp
 
@@ -347,13 +392,16 @@ class DashboardReportingService:
         net_profit_margin_pct = round(float(operating_profit / gl_monthly_revenue * Decimal('100.0')), 1) if gl_monthly_revenue > Decimal('0.00') else 0.0
 
         # 6. Cash Flow (Actual Collections minus Cash Outflows)
-        cash_inflows = Payment.objects.filter(payment_date__range=[start_dt, end_dt]).aggregate(tot=models.Sum('amount'))['tot'] or Decimal('0.00')
-        # Outflows include supplier payments and payroll paid
+        cash_inflows = cls._scope_qs(
+            Payment.objects.filter(payment_date__range=[start_dt, end_dt]),
+            hospital_id,
+            branch_id,
+        ).aggregate(tot=models.Sum('amount'))['tot'] or Decimal('0.00')
         cash_outflows = Decimal('0.00')
         net_cash_flow = cash_inflows - cash_outflows
 
         # 7. Investment Portfolio Value
-        inv_reg_qs = InvestmentRegister.objects.filter(status='ACTIVE')
+        inv_reg_qs = cls._scope_qs(InvestmentRegister.objects.filter(status='ACTIVE'), hospital_id, branch_id)
         portfolio_valuation = inv_reg_qs.aggregate(tot=models.Sum('current_valuation'))['tot'] or Decimal('0.00')
         principal_invested = inv_reg_qs.aggregate(tot=models.Sum('principal_amount'))['tot'] or Decimal('0.00')
 
@@ -362,14 +410,18 @@ class DashboardReportingService:
         unrealized_gain_loss = portfolio_valuation - principal_invested
 
         # 9. Outstanding Loan Balances
-        loan_qs = LoanRegister.objects.filter(status='ACTIVE')
+        loan_qs = cls._scope_qs(LoanRegister.objects.filter(status='ACTIVE'), hospital_id, branch_id)
         total_loan_outstanding = loan_qs.aggregate(tot=models.Sum('outstanding_balance'))['tot'] or Decimal('0.00')
 
         # 10. Upcoming Financial Obligations (next 30 days)
         thirty_days_ahead = today + timezone.timedelta(days=30)
-        upcoming_emis = LoanRepaymentSchedule.objects.filter(
-            due_date__range=[today, thirty_days_ahead],
-            payment_status=RepaymentInstallmentStatus.PENDING
+        upcoming_emis = cls._scope_qs(
+            LoanRepaymentSchedule.objects.filter(
+                due_date__range=[today, thirty_days_ahead],
+                payment_status=RepaymentInstallmentStatus.PENDING
+            ),
+            hospital_id,
+            branch_id,
         ).aggregate(tot=models.Sum('total_due'))['tot'] or Decimal('0.00')
         if upcoming_emis == Decimal('0.00') and loan_qs.exists():
             upcoming_emis = loan_qs.aggregate(tot=models.Sum('monthly_emi'))['tot'] or Decimal('0.00')
@@ -381,7 +433,11 @@ class DashboardReportingService:
         total_upcoming_obligations = upcoming_emis + upcoming_supplier_due
 
         # 11. Unreconciled Transactions
-        unreconciled_count = BankTransaction.objects.filter(is_reconciled=False).count()
+        unreconciled_count = cls._scope_qs(
+            BankTransaction.objects.filter(is_reconciled=False),
+            hospital_id,
+            branch_id,
+        ).count()
 
         return {
             'as_of_date': today,
@@ -419,14 +475,12 @@ class DashboardReportingService:
     # =========================================================================
 
     @classmethod
-    def get_clinical_dashboard(cls, branch_id=None, department_id=None, from_date=None, to_date=None):
+    def get_clinical_dashboard(cls, hospital_id=None, branch_id=None, department_id=None, from_date=None, to_date=None):
         today = cls.get_hospital_today(branch_id)
         start_date, end_date, start_dt, end_dt = cls.parse_date_filters(from_date, to_date)
 
         # Appointments
-        appts = Appointment.objects.filter(appointment_date__range=[start_date, end_date])
-        if branch_id:
-            appts = appts.filter(branch_id=branch_id)
+        appts = cls._scope_qs(Appointment.objects.filter(appointment_date__range=[start_date, end_date]), hospital_id, branch_id)
         if department_id:
             appts = appts.filter(department_id=department_id)
         
@@ -439,21 +493,25 @@ class DashboardReportingService:
         ).order_by('-total_cases')[:10]
 
         # Inpatient Bed Census by Ward Type
-        ward_distribution = Bed.objects.values('ward__ward_type').annotate(
+        ward_distribution = cls._scope_qs(Bed.objects.all(), hospital_id, branch_id).values('ward__ward_type').annotate(
             total=models.Count('id'),
             occupied=models.Count('id', filter=models.Q(status=BedStatus.OCCUPIED)),
             available=models.Count('id', filter=models.Q(status=BedStatus.AVAILABLE))
         ).order_by('ward__ward_type')
 
         # Surgical OT Cases
-        ot_bookings = OperationTheatreBooking.objects.filter(scheduled_date__range=[start_date, end_date])
+        ot_bookings = cls._scope_qs(OperationTheatreBooking.objects.filter(scheduled_date__range=[start_date, end_date]), hospital_id, branch_id)
         if branch_id:
             ot_bookings = ot_bookings.filter(theatre__branch_id=branch_id)
         
         # ICU Vitals Monitored Patients
-        icu_alerts = ICUObservationRecord.objects.filter(
-            escalation_status__in=['WATCH', 'CRITICAL_ESCALATION'],
-            observation_time__range=[start_dt, end_dt]
+        icu_alerts = cls._scope_qs(
+            ICUObservationRecord.objects.filter(
+                escalation_status__in=['WATCH', 'CRITICAL_ESCALATION'],
+                observation_time__range=[start_dt, end_dt]
+            ),
+            hospital_id,
+            branch_id,
         ).count()
 
         return {
@@ -671,15 +729,13 @@ class DashboardReportingService:
     # =========================================================================
 
     @classmethod
-    def get_pharmacy_dashboard(cls, branch_id=None, from_date=None, to_date=None):
+    def get_pharmacy_dashboard(cls, hospital_id=None, branch_id=None, from_date=None, to_date=None):
         today = cls.get_hospital_today(branch_id)
         ninety_days = today + timezone.timedelta(days=90)
 
-        batches = MedicineBatch.objects.select_related('medicine')
-        if branch_id:
-            batches = batches.filter(branch_id=branch_id)
+        batches = cls._scope_qs(MedicineBatch.objects.select_related('medicine'), hospital_id, branch_id)
 
-        total_formulary_medicines = Medicine.objects.filter(is_active=True).count()
+        total_formulary_medicines = cls._scope_qs(Medicine.objects.filter(is_active=True), hospital_id, branch_id).count()
         total_batches = batches.count()
         
         # Stock valuation (FIFO quantity * cost)
@@ -711,13 +767,11 @@ class DashboardReportingService:
     # =========================================================================
 
     @classmethod
-    def get_diagnostics_dashboard(cls, branch_id=None, from_date=None, to_date=None):
+    def get_diagnostics_dashboard(cls, hospital_id=None, branch_id=None, from_date=None, to_date=None):
         today = cls.get_hospital_today(branch_id)
         start_date, end_date, start_dt, end_dt = cls.parse_date_filters(from_date, to_date)
 
-        orders = LabOrder.objects.filter(created_at__range=[start_dt, end_dt])
-        if branch_id:
-            orders = orders.filter(branch_id=branch_id)
+        orders = cls._scope_qs(LabOrder.objects.filter(created_at__range=[start_dt, end_dt]), hospital_id, branch_id)
 
         total_orders = orders.count()
         pending_orders = orders.filter(status__in=[
@@ -747,13 +801,11 @@ class DashboardReportingService:
     # =========================================================================
 
     @classmethod
-    def get_radiology_dashboard(cls, branch_id=None, from_date=None, to_date=None):
+    def get_radiology_dashboard(cls, hospital_id=None, branch_id=None, from_date=None, to_date=None):
         today = cls.get_hospital_today(branch_id)
         start_date, end_date, start_dt, end_dt = cls.parse_date_filters(from_date, to_date)
 
-        orders = RadiologyOrder.objects.filter(created_at__range=[start_dt, end_dt])
-        if branch_id:
-            orders = orders.filter(branch_id=branch_id)
+        orders = cls._scope_qs(RadiologyOrder.objects.filter(created_at__range=[start_dt, end_dt]), hospital_id, branch_id)
 
         total_orders = orders.count()
         scheduled = orders.filter(status=RadiologyStatus.SCHEDULED).count()
@@ -850,23 +902,17 @@ class DashboardReportingService:
     # =========================================================================
 
     @classmethod
-    def get_inventory_dashboard(cls, branch_id=None, from_date=None, to_date=None):
+    def get_inventory_dashboard(cls, hospital_id=None, branch_id=None, from_date=None, to_date=None):
         today = cls.get_hospital_today(branch_id)
-        suppliers = Supplier.objects.filter(is_active=True).count()
+        suppliers = cls._scope_qs(Supplier.objects.filter(is_active=True), hospital_id, branch_id).count()
         
-        pos = PurchaseOrder.objects.all()
-        if branch_id:
-            pos = pos.filter(branch_id=branch_id)
+        pos = cls._scope_qs(PurchaseOrder.objects.all(), hospital_id, branch_id)
         active_pos = pos.filter(status__in=['ORDERED', 'PENDING_APPROVAL', 'PARTIALLY_DELIVERED']).count()
 
-        grns = GoodsReceiptNote.objects.all()
-        if branch_id:
-            grns = grns.filter(branch_id=branch_id)
+        grns = cls._scope_qs(GoodsReceiptNote.objects.all(), hospital_id, branch_id)
         pending_grns = grns.count()
 
-        supp_invoices = SupplierInvoice.objects.all()
-        if branch_id:
-            supp_invoices = supp_invoices.filter(branch_id=branch_id)
+        supp_invoices = cls._scope_qs(SupplierInvoice.objects.all(), hospital_id, branch_id)
         pending_invoices = supp_invoices.filter(payment_status__in=['UNPAID', 'PARTIALLY_PAID']).count()
         total_payable = supp_invoices.filter(
             payment_status__in=['UNPAID', 'PARTIALLY_PAID']
@@ -888,23 +934,18 @@ class DashboardReportingService:
     # =========================================================================
 
     @classmethod
-    def get_billing_dashboard(cls, branch_id=None, from_date=None, to_date=None):
+    def get_billing_dashboard(cls, hospital_id=None, branch_id=None, from_date=None, to_date=None):
         today = cls.get_hospital_today(branch_id)
         start_date, end_date, start_dt, end_dt = cls.parse_date_filters(from_date, to_date)
 
-        invs = Invoice.objects.filter(invoice_date__range=[start_date, end_date])
-        pays = Payment.objects.filter(payment_date__range=[start_dt, end_dt])
-        if branch_id:
-            invs = invs.filter(branch_id=branch_id)
-            pays = pays.filter(branch_id=branch_id)
+        invs = cls._scope_qs(Invoice.objects.filter(invoice_date__range=[start_date, end_date]), hospital_id, branch_id)
+        pays = cls._scope_qs(Payment.objects.filter(payment_date__range=[start_dt, end_dt]), hospital_id, branch_id)
 
         invoices_issued = invs.count()
         gross_billed = invs.aggregate(tot=models.Sum('total_amount'))['tot'] or Decimal('0.00')
         collections_received = pays.aggregate(tot=models.Sum('amount'))['tot'] or Decimal('0.00')
 
-        deposits = PatientDeposit.objects.filter(created_at__range=[start_dt, end_dt])
-        if branch_id:
-            deposits = deposits.filter(branch_id=branch_id)
+        deposits = cls._scope_qs(PatientDeposit.objects.filter(created_at__range=[start_dt, end_dt]), hospital_id, branch_id)
         total_deposits = deposits.aggregate(tot=models.Sum('amount'))['tot'] or Decimal('0.00')
 
         return {
@@ -922,13 +963,11 @@ class DashboardReportingService:
     # =========================================================================
 
     @classmethod
-    def get_accounting_dashboard(cls, branch_id=None, from_date=None, to_date=None):
+    def get_accounting_dashboard(cls, hospital_id=None, branch_id=None, from_date=None, to_date=None):
         today = cls.get_hospital_today(branch_id)
         start_date, end_date, start_dt, end_dt = cls.parse_date_filters(from_date, to_date)
 
-        jes = JournalEntry.objects.filter(entry_date__range=[start_date, end_date], status='POSTED')
-        if branch_id:
-            jes = jes.filter(branch_id=branch_id)
+        jes = cls._scope_qs(JournalEntry.objects.filter(entry_date__range=[start_date, end_date], status='POSTED'), hospital_id, branch_id)
         
         total_posted_vouchers = jes.count()
         debits_sum = JournalLineItem.objects.filter(journal_entry__in=jes).aggregate(tot=models.Sum('debit_amount'))['tot'] or Decimal('0.00')
@@ -936,7 +975,7 @@ class DashboardReportingService:
         trial_balance_difference = abs(debits_sum - credits_sum)
         is_trial_balance_balanced = (trial_balance_difference == Decimal('0.00'))
 
-        total_accounts = ChartOfAccount.objects.count()
+        total_accounts = cls._scope_qs(ChartOfAccount.objects.all(), hospital_id, branch_id).count()
 
         return {
             'as_of_date': today,
@@ -955,9 +994,9 @@ class DashboardReportingService:
     # =========================================================================
 
     @classmethod
-    def get_investments_dashboard(cls, branch_id=None, from_date=None, to_date=None):
+    def get_investments_dashboard(cls, hospital_id=None, branch_id=None, from_date=None, to_date=None):
         today = cls.get_hospital_today(branch_id)
-        invs = InvestmentRegister.objects.all()
+        invs = cls._scope_qs(InvestmentRegister.objects.all(), hospital_id, branch_id)
 
         active_invs = invs.filter(status='ACTIVE')
         total_portfolio_value = active_invs.aggregate(tot=models.Sum('current_valuation'))['tot'] or Decimal('0.00')

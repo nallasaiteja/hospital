@@ -311,6 +311,8 @@ class PatientManagementView(APIView):
             social_history=data.get('social_history', ''),
             insurance_provider=data.get('insurance_provider', ''),
             insurance_policy_number=data.get('insurance_policy_number', ''),
+            referred_by_doctor=data.get('referred_by_doctor', ''),
+            referred_by_phone=data.get('referred_by_phone', ''),
         )
 
         # Create initial consent if provided
@@ -404,7 +406,8 @@ class PatientDetailView(APIView):
             'date_of_birth', 'gender', 'blood_group', 'photo_url', 'address', 'city',
             'state', 'postal_code', 'country', 'emergency_contact_name',
             'emergency_contact_phone', 'emergency_contact_relation',
-            'insurance_provider', 'insurance_policy_number', 'status'
+            'insurance_provider', 'insurance_policy_number', 'referred_by_doctor',
+            'referred_by_phone', 'status'
         ]
         old_values = {}
         new_values = {}

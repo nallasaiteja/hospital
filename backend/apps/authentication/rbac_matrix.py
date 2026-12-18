@@ -91,13 +91,11 @@ ROLE_MODULE_ACTIONS = {
         'PLATFORM_ADMIN': ['view', 'create', 'edit', 'delete', 'manage', 'approve', 'export'],
         'SETTINGS_AUDIT': ['view', 'export'],
     },
-    # A. SUPER ADMIN: Overall system administration, user/role/permission config, branch/dept config, security & system audit logs (4 sections)
+    # A. SUPER ADMIN: Platform governance (Served Hospitals & Usage, Hospital Onboarding, Demo Requests, Platform Audit)
     RoleEnum.SUPER_ADMIN: {
-        'DASHBOARD': ['view', 'export'],
+        'PLATFORM_ADMIN': ['view', 'create', 'edit', 'delete', 'manage', 'approve', 'export'],
         'REPORTS': ['view', 'export'],
-        'USERS_ROLES': ['view', 'create', 'edit', 'delete', 'manage', 'approve'],
         'SETTINGS_AUDIT': ['view', 'create', 'edit', 'export', 'manage'],
-        'PRICING_TARIFFS': ['view', 'create', 'edit', 'delete', 'manage', 'export'],
     },
     # B. BRANCH MANAGER / HOSPITAL ADMIN: Strict read-only branch operations monitoring across all hospital domains
     RoleEnum.BRANCH_MANAGER: {
@@ -153,7 +151,8 @@ ROLE_MODULE_ACTIONS = {
         'HR_PAYROLL': ['view', 'export'],
         'ASSETS': ['view', 'export'],
         'REPORTS': ['view', 'export'],
-        'SETTINGS_AUDIT': ['view', 'export'],
+        'USERS_ROLES': ['view', 'create', 'edit', 'delete', 'manage', 'approve'],
+        'SETTINGS_AUDIT': ['view', 'create', 'edit', 'manage', 'export'],
         'PRICING_TARIFFS': ['view', 'create', 'edit', 'delete', 'manage', 'approve', 'export'],
     },
     # C. MEDICAL DIRECTOR: Clinical governance, doctor availability, OPD/IPD quality, patient safety, medical protocols & clinical audit (9 sections)
@@ -338,6 +337,39 @@ def has_module_action_permission(role_name: str, module: str, action: str = 'vie
     role_perms = ROLE_MODULE_ACTIONS.get(role_name, {})
     allowed_actions = role_perms.get(module, [])
     return action in allowed_actions or 'manage' in allowed_actions
+
+
+def get_default_role_modules(role_name: str) -> list[str]:
+    """
+    Returns the default ordered list of module keys enabled for `role_name`.
+    """
+    if not role_name:
+        return []
+    return list(ROLE_MODULE_ACTIONS.get(role_name, {}).keys())
+
+
+def get_effective_module_permissions(role_name: str, custom_allowed_modules=None) -> dict:
+    """
+    Computes the effective module -> actions map for an employee.
+    - If `custom_allowed_modules` is None: returns the role's default module permissions.
+    - If `custom_allowed_modules` is a list: keeps only modules in that list (using role default
+      actions when the module belongs to the role, or ['view', 'create', 'edit'] for newly enabled
+      extra modules).
+    """
+    base = ROLE_MODULE_ACTIONS.get(role_name, {})
+    if custom_allowed_modules is None:
+        return dict(base)
+    valid_set = set(ALL_MODULES)
+    effective = {}
+    for mod in custom_allowed_modules:
+        mod_key = str(mod).upper().strip()
+        if mod_key not in valid_set:
+            continue
+        if mod_key in base:
+            effective[mod_key] = list(base[mod_key])
+        else:
+            effective[mod_key] = ['view', 'create', 'edit']
+    return effective
 
 
 def get_role_data_scope(role_name: str) -> str:

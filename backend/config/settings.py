@@ -236,6 +236,12 @@ SUPABASE_URL = os.getenv('SUPABASE_URL', '')
 SUPABASE_PUBLISHABLE_KEY = os.getenv('SUPABASE_PUBLISHABLE_KEY', '')
 SUPABASE_SECRET_KEY = os.getenv('SUPABASE_SECRET_KEY', '')
 
+# Security Headers & Session Hardening
+SECURE_CONTENT_TYPE_NOSNIFF = True
+X_FRAME_OPTIONS = 'DENY'
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+HMS_SESSION_MAX_AGE_SECONDS = int(os.getenv('HMS_SESSION_MAX_AGE_SECONDS', '3600'))
+
 # Healthcare & Financial Defaults
 DEFAULT_CURRENCY = os.getenv('DEFAULT_CURRENCY', 'INR')
 

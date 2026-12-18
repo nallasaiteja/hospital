@@ -41,7 +41,13 @@ class BaseDashboardView(views.APIView):
         branch_id = request.query_params.get('branch_id')
         if branch_id:
             validate_branch_belongs_to_tenant(branch_id, request)
+        hospital_id = getattr(request, 'active_hospital_id', None)
+        if not hospital_id and not getattr(request, 'is_platform_super_admin', False):
+            staff = get_staff_profile(request.user)
+            if staff and staff.hospital_id:
+                hospital_id = str(staff.hospital_id)
         return {
+            'hospital_id': str(hospital_id) if hospital_id else None,
             'branch_id': branch_id,
             'department_id': request.query_params.get('department_id'),
             'from_date': request.query_params.get('from_date'),
@@ -78,6 +84,7 @@ class FinanceDashboardView(BaseDashboardView):
 
         filters = self.get_filter_params(request)
         data = DashboardReportingService.get_finance_dashboard(
+            hospital_id=filters['hospital_id'],
             branch_id=filters['branch_id'],
             from_date=filters['from_date'],
             to_date=filters['to_date']
@@ -114,6 +121,7 @@ class PharmacyDashboardView(BaseDashboardView):
 
         filters = self.get_filter_params(request)
         data = DashboardReportingService.get_pharmacy_dashboard(
+            hospital_id=filters['hospital_id'],
             branch_id=filters['branch_id'],
             from_date=filters['from_date'],
             to_date=filters['to_date']
@@ -134,6 +142,7 @@ class DiagnosticsDashboardView(BaseDashboardView):
 
         filters = self.get_filter_params(request)
         data = DashboardReportingService.get_diagnostics_dashboard(
+            hospital_id=filters['hospital_id'],
             branch_id=filters['branch_id'],
             from_date=filters['from_date'],
             to_date=filters['to_date']
@@ -154,6 +163,7 @@ class RadiologyDashboardView(BaseDashboardView):
 
         filters = self.get_filter_params(request)
         data = DashboardReportingService.get_radiology_dashboard(
+            hospital_id=filters['hospital_id'],
             branch_id=filters['branch_id'],
             from_date=filters['from_date'],
             to_date=filters['to_date']
@@ -174,6 +184,7 @@ class InventoryDashboardView(BaseDashboardView):
 
         filters = self.get_filter_params(request)
         data = DashboardReportingService.get_inventory_dashboard(
+            hospital_id=filters['hospital_id'],
             branch_id=filters['branch_id'],
             from_date=filters['from_date'],
             to_date=filters['to_date']
@@ -194,6 +205,7 @@ class BillingDashboardView(BaseDashboardView):
 
         filters = self.get_filter_params(request)
         data = DashboardReportingService.get_billing_dashboard(
+            hospital_id=filters['hospital_id'],
             branch_id=filters['branch_id'],
             from_date=filters['from_date'],
             to_date=filters['to_date']
@@ -214,6 +226,7 @@ class AccountingDashboardView(BaseDashboardView):
 
         filters = self.get_filter_params(request)
         data = DashboardReportingService.get_accounting_dashboard(
+            hospital_id=filters['hospital_id'],
             branch_id=filters['branch_id'],
             from_date=filters['from_date'],
             to_date=filters['to_date']
@@ -234,6 +247,7 @@ class InvestmentDashboardView(BaseDashboardView):
 
         filters = self.get_filter_params(request)
         data = DashboardReportingService.get_investments_dashboard(
+            hospital_id=filters['hospital_id'],
             branch_id=filters['branch_id'],
             from_date=filters['from_date'],
             to_date=filters['to_date']

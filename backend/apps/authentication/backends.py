@@ -1,12 +1,15 @@
 import jwt
+import time
 import logging
 from django.conf import settings
+from django.core.cache import cache
 from django.contrib.auth import get_user_model
 from rest_framework import authentication, exceptions
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
+SESSION_MAX_AGE_SECONDS = int(getattr(settings, 'HMS_SESSION_MAX_AGE_SECONDS', 3600))
 
 # Module-level cached JWKS clients (avoids outbound HTTP round-trip to Supabase on every API request)
 _JWKS_CLIENTS: dict[str, jwt.PyJWKClient] = {}
@@ -58,7 +61,7 @@ class SupabaseAuthentication(authentication.BaseAuthentication):
                     token,
                     secret,
                     algorithms=['HS256'],
-                    options={'verify_aud': False}
+                    options={'verify_aud': False, 'verify_exp': True, 'require': ['exp', 'sub']}
                 )
             elif alg in ('ES256', 'RS256') and supabase_url:
                 try:
@@ -68,22 +71,24 @@ class SupabaseAuthentication(authentication.BaseAuthentication):
                         token,
                         signing_key.key,
                         algorithms=[alg],
-                        options={'verify_aud': False}
+                        options={'verify_aud': False, 'verify_exp': True, 'require': ['exp', 'sub']}
                     )
                 except Exception as jwks_err:
                     if getattr(settings, 'DEBUG', False):
                         logger.warning(f"DEBUG fallback JWT decode after JWKS error: {jwks_err}")
-                        payload = jwt.decode(token, options={'verify_signature': False, 'verify_exp': True})
+                        payload = jwt.decode(token, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp', 'sub']})
                     else:
                         raise exceptions.AuthenticationFailed('Unable to verify token cryptographic signature.')
             else:
                 if getattr(settings, 'DEBUG', False):
-                    payload = jwt.decode(token, options={'verify_signature': False, 'verify_exp': True})
+                    payload = jwt.decode(token, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp', 'sub']})
                 else:
                     raise exceptions.AuthenticationFailed('Unsupported or unverifiable authentication token.')
 
         except jwt.ExpiredSignatureError:
             raise exceptions.AuthenticationFailed('Authentication token has expired.')
+        except jwt.MissingRequiredClaimError:
+            raise exceptions.AuthenticationFailed('Authentication token missing required expiry or subject claim.')
         except jwt.DecodeError:
             raise exceptions.AuthenticationFailed('Invalid authentication token format.')
         except Exception as e:
@@ -93,6 +98,21 @@ class SupabaseAuthentication(authentication.BaseAuthentication):
         supabase_user_id = payload.get('sub')
         if not supabase_user_id:
             raise exceptions.AuthenticationFailed('Token missing subject identifier (sub).')
+
+        # Enforce server-side maximum session duration (1 hour) & explicit sign-out revocation
+        now_ts = int(time.time())
+        iat = payload.get('iat')
+        exp = payload.get('exp')
+        if exp is None or int(exp) <= now_ts:
+            raise exceptions.AuthenticationFailed('Session has expired. Please sign in again.')
+        if iat is not None and (now_ts - int(iat)) > SESSION_MAX_AGE_SECONDS:
+            raise exceptions.AuthenticationFailed('Session exceeded the one-hour limit. Please sign in again.')
+
+        revoked_before = cache.get(f"hms_session_revoked_before:{supabase_user_id}")
+        if revoked_before is not None:
+            # Reject any token issued before or at the time of explicit server-side sign-out
+            if iat is None or int(iat) <= int(revoked_before):
+                raise exceptions.AuthenticationFailed('Session has been signed out on the server. Please sign in again.')
 
         email = payload.get('email', '')
 

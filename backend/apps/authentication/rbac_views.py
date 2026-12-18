@@ -27,7 +27,11 @@ from apps.authentication.models import (
     SecurityEventType,
 )
 from apps.authentication.permissions import IsStaffMember, IsSuperAdmin, HasRole
-from apps.authentication.rbac_matrix import HR_ASSIGNABLE_ROLES
+from apps.authentication.rbac_matrix import (
+    HR_ASSIGNABLE_ROLES,
+    get_default_role_modules,
+    get_effective_module_permissions,
+)
 from apps.core.activity_log_service import ActivityLogService
 from apps.authentication.throttling import AuthRateThrottle
 from apps.authentication.serializers import (
@@ -55,17 +59,47 @@ def get_requester_profile(request):
     return UserProfile.objects.select_related('role', 'staff_profile').filter(email=getattr(request.user, 'email', '')).first()
 
 
+def _resolve_effective_role_and_hospital(request, requester):
+    """
+    Returns (effective_role_name, own_hospital_id, is_top_level_super).
+    For HOSPITAL_ADMIN, own_hospital_id is strictly bound to their own hospital membership/staff profile.
+    """
+    active_m = getattr(request, 'active_membership', None)
+    effective_role = (
+        active_m.role.name
+        if (active_m and active_m.role)
+        else (requester.role.name if (requester and requester.role) else None)
+    )
+    is_top_level_super = bool(
+        request.user.is_superuser
+        or getattr(request, 'is_platform_super_admin', False)
+        or effective_role in (RoleEnum.SUPER_ADMIN, RoleEnum.PLATFORM_SUPER_ADMIN)
+    )
+    own_hospital_id = None
+    if active_m and active_m.hospital_id:
+        own_hospital_id = active_m.hospital_id
+    elif requester and hasattr(requester, 'staff_profile') and requester.staff_profile and requester.staff_profile.hospital_id:
+        own_hospital_id = requester.staff_profile.hospital_id
+    else:
+        own_hospital_id = getattr(request, 'active_hospital_id', None)
+    return effective_role, own_hospital_id, is_top_level_super
+
+
 class UserManagementListView(views.APIView):
     """
     User Administration: List, search, and update staff and patient user accounts.
-    Allows administrators to assign authorized roles, branches, and departments.
+    - SUPER_ADMIN / PLATFORM_SUPER_ADMIN: can monitor all hospitals' employees (with optional ?hospital_id= filter).
+    - HOSPITAL_ADMIN: STRICTLY isolated to employees belonging ONLY to their own hospital.
+    - HR_MANAGER: scoped to their assigned hospital & branch.
     """
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         requester = get_requester_profile(request)
-        if not request.user.is_superuser:
-            if not requester or requester.role.name not in [RoleEnum.SUPER_ADMIN, RoleEnum.HR_MANAGER, RoleEnum.AUDITOR]:
+        effective_role, own_hospital_id, is_top_level_super = _resolve_effective_role_and_hospital(request, requester)
+
+        if not is_top_level_super:
+            if not requester or effective_role not in [RoleEnum.HOSPITAL_ADMIN, RoleEnum.HR_MANAGER, RoleEnum.AUDITOR]:
                 ActivityLogService.record(
                     action='USER_ADMIN_VIEW_DENIED',
                     entity_type='UserProfile',
@@ -76,21 +110,41 @@ class UserManagementListView(views.APIView):
                     description='Unauthorized attempt to access User & Role Administration.',
                 )
                 return Response(
-                    {'error': 'Unauthorized to view user administration. Only Super Admin, HR Manager, and Auditor have access.'},
+                    {'error': 'Unauthorized to view user administration. Only Super Admin, Hospital Admin, HR Manager, and Auditor have access.'},
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-        qs = UserProfile.objects.select_related('role', 'staff_profile__branch', 'staff_profile__department', 'patient_profile__primary_branch').all()
-        active_hospital_id = getattr(request, 'active_hospital_id', None)
-        if active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
+        qs = UserProfile.objects.select_related(
+            'role', 'staff_profile__branch', 'staff_profile__department', 'patient_profile__primary_branch'
+        ).all()
+
+        # STRICT HOSPITAL-WISE VISIBILITY ENFORCEMENT:
+        # Hospital Admin / HR / Auditor can NEVER see another hospital's staff or platform super admins.
+        if not is_top_level_super:
+            if not own_hospital_id:
+                return Response([], status=status.HTTP_200_OK)
             qs = qs.filter(
-                Q(hospital_memberships__hospital_id=active_hospital_id) |
-                Q(staff_profile__hospital_id=active_hospital_id) |
-                Q(patient_profile__hospital_id=active_hospital_id)
+                Q(hospital_memberships__hospital_id=own_hospital_id) |
+                Q(staff_profile__hospital_id=own_hospital_id)
+            ).exclude(
+                role__name__in=[RoleEnum.SUPER_ADMIN, RoleEnum.PLATFORM_SUPER_ADMIN]
             ).distinct()
+            effective_scope_hospital_id = own_hospital_id
+        else:
+            # Super Admin can monitor all hospitals, optionally filtered by ?hospital_id=<uuid>
+            hospital_filter = request.query_params.get('hospital_id')
+            if hospital_filter and hospital_filter != 'ALL':
+                qs = qs.filter(
+                    Q(hospital_memberships__hospital_id=hospital_filter) |
+                    Q(staff_profile__hospital_id=hospital_filter) |
+                    Q(patient_profile__hospital_id=hospital_filter)
+                ).distinct()
+                effective_scope_hospital_id = hospital_filter
+            else:
+                effective_scope_hospital_id = None
 
         # Scope HR Manager to their assigned branch
-        if not request.user.is_superuser and requester and requester.role.name == RoleEnum.HR_MANAGER:
+        if not is_top_level_super and requester and effective_role == RoleEnum.HR_MANAGER:
             hr_staff = getattr(requester, 'staff_profile', None)
             if hr_staff and hr_staff.branch_id:
                 qs = qs.filter(Q(staff_profile__branch_id=hr_staff.branch_id) | Q(patient_profile__primary_branch_id=hr_staff.branch_id))
@@ -125,18 +179,27 @@ class UserManagementListView(views.APIView):
         )
 
         results = []
-        for u in qs[:100]:
+        for u in qs[:200]:
             active_m = None
             all_memberships = list(u.hospital_memberships.all())
-            if active_hospital_id:
-                active_m = next((m for m in all_memberships if str(m.hospital_id) == str(active_hospital_id)), None)
-            effective_role = active_m.role if (active_m and active_m.role) else u.role
+            if effective_scope_hospital_id:
+                active_m = next((m for m in all_memberships if str(m.hospital_id) == str(effective_scope_hospital_id)), None)
+            if not active_m and all_memberships:
+                active_m = all_memberships[0]
+            effective_role_obj = active_m.role if (active_m and active_m.role) else u.role
             hospital_obj = (
                 active_m.hospital if active_m
                 else (u.staff_profile.hospital if hasattr(u, 'staff_profile') and u.staff_profile else (
                     u.patient_profile.hospital if hasattr(u, 'patient_profile') and u.patient_profile else None
                 ))
             )
+            custom_mods = None
+            if active_m and active_m.custom_allowed_modules is not None:
+                custom_mods = active_m.custom_allowed_modules
+            elif hasattr(u, 'staff_profile') and u.staff_profile and u.staff_profile.custom_allowed_modules is not None:
+                custom_mods = u.staff_profile.custom_allowed_modules
+            eff_mods = list(get_effective_module_permissions(effective_role_obj.name, custom_mods).keys())
+
             item = {
                 'id': str(u.id),
                 'supabase_user_id': str(u.supabase_user_id),
@@ -145,10 +208,10 @@ class UserManagementListView(views.APIView):
                 'last_name': u.last_name,
                 'full_name': u.full_name,
                 'phone_number': u.phone_number,
-                'role': effective_role.name,
-                'role_name': effective_role.name,
-                'role_display': effective_role.display_name,
-                'role_display_name': effective_role.display_name,
+                'role': effective_role_obj.name,
+                'role_name': effective_role_obj.name,
+                'role_display': effective_role_obj.display_name,
+                'role_display_name': effective_role_obj.display_name,
                 'is_active': u.is_active,
                 'is_verified': u.is_verified,
                 'created_at': u.created_at.isoformat(),
@@ -156,6 +219,9 @@ class UserManagementListView(views.APIView):
                 'hospital_name': hospital_obj.name if hospital_obj else None,
                 'hospital_code': hospital_obj.code if hospital_obj else None,
                 'hospitals_count': len([m for m in all_memberships if m.membership_status == MembershipStatus.ACTIVE]),
+                'allowed_modules': eff_mods,
+                'has_custom_modules': custom_mods is not None,
+                'default_role_modules': get_default_role_modules(effective_role_obj.name),
                 'branch_name': None,
                 'department_name': None,
                 'designation': None,
@@ -204,8 +270,10 @@ class UserManagementDetailView(views.APIView):
     @transaction.atomic
     def patch(self, request, pk):
         requester = get_requester_profile(request)
-        if not request.user.is_superuser:
-            if not requester or requester.role.name not in [RoleEnum.SUPER_ADMIN, RoleEnum.HR_MANAGER]:
+        effective_role, own_hospital_id, is_top_level_super = _resolve_effective_role_and_hospital(request, requester)
+
+        if not is_top_level_super:
+            if not requester or effective_role not in [RoleEnum.HOSPITAL_ADMIN, RoleEnum.HR_MANAGER]:
                 ActivityLogService.record(
                     action='USER_ACCOUNT_MODIFICATION_DENIED',
                     entity_type='UserProfile',
@@ -214,10 +282,10 @@ class UserManagementDetailView(views.APIView):
                     request=request,
                     user_profile=requester,
                     status='DENIED',
-                    description='Unauthorized attempt to modify user account or role. Branch Managers and Auditors cannot modify user accounts.',
+                    description='Unauthorized attempt to modify user account or role.',
                 )
                 return Response(
-                    {'error': 'Unauthorized to modify user accounts. Only Super Admin and HR Manager can modify staff roles and status.'},
+                    {'error': 'Unauthorized to modify user accounts. Only Super Admin, Hospital Admin, and HR Manager can modify staff roles and status.'},
                     status=status.HTTP_403_FORBIDDEN
                 )
 
@@ -225,18 +293,18 @@ class UserManagementDetailView(views.APIView):
         if not target_user:
             return Response({'error': 'User profile not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        # Enforce strict cross-tenant isolation: Hospital admins can ONLY modify users belonging to their active hospital
-        active_hospital_id = getattr(request, 'active_hospital_id', None)
-        if active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
-            from apps.authentication.models import HospitalMembership
+        # Enforce strict cross-tenant isolation: Hospital Admin & HR can ONLY modify users belonging to their OWN hospital
+        active_hospital_id = own_hospital_id
+        if not is_top_level_super:
+            if not own_hospital_id:
+                return Response({'error': 'Hospital context required.'}, status=status.HTTP_403_FORBIDDEN)
             belongs_to_hospital = (
-                HospitalMembership.objects.filter(user_profile=target_user, hospital_id=active_hospital_id).exists()
-                or (hasattr(target_user, 'staff_profile') and target_user.staff_profile and str(target_user.staff_profile.hospital_id) == str(active_hospital_id))
-                or (hasattr(target_user, 'patient_profile') and target_user.patient_profile and str(target_user.patient_profile.hospital_id) == str(active_hospital_id))
+                HospitalMembership.objects.filter(user_profile=target_user, hospital_id=own_hospital_id).exists()
+                or (hasattr(target_user, 'staff_profile') and target_user.staff_profile and str(target_user.staff_profile.hospital_id) == str(own_hospital_id))
             )
-            if not belongs_to_hospital:
+            if not belongs_to_hospital or target_user.role.name in (RoleEnum.SUPER_ADMIN, RoleEnum.PLATFORM_SUPER_ADMIN):
                 return Response(
-                    {'error': 'Access Denied (Cross-Tenant Violation): You can only manage users within your own hospital.'},
+                    {'error': 'Access Denied (Cross-Tenant Violation): You can only manage employees within your own hospital.'},
                     status=status.HTTP_403_FORBIDDEN
                 )
 
@@ -245,6 +313,13 @@ class UserManagementDetailView(views.APIView):
         data = serializer.validated_data
 
         actor_email = requester.email if requester else 'admin@system.local'
+
+        # Hospital Admin cannot elevate anyone to SUPER_ADMIN or PLATFORM_SUPER_ADMIN
+        if not is_top_level_super and 'role_name' in data and data['role_name'] in (RoleEnum.SUPER_ADMIN, RoleEnum.PLATFORM_SUPER_ADMIN):
+            return Response(
+                {'error': 'Hospital Administrators cannot assign top-level Super Admin roles.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
 
         # HR Manager scope & role restrictions
         if not request.user.is_superuser and requester and requester.role.name == RoleEnum.HR_MANAGER:
@@ -322,36 +397,80 @@ class UserManagementDetailView(views.APIView):
                 details={'old_status': old_status, 'new_status': data['is_active']}
             )
 
-        # Update Staff Profile attributes (branch, department, designation) & sync HospitalMembership
+        # Update basic employee info (first_name, last_name, phone_number)
+        updated_user_fields = []
+        for field in ('first_name', 'last_name', 'phone_number'):
+            if field in data:
+                setattr(target_user, field, data[field])
+                updated_user_fields.append(field)
+        if updated_user_fields:
+            target_user.save(update_fields=updated_user_fields)
+
+        # Update Staff Profile attributes (branch, department, designation, staff_status, custom_allowed_modules)
         target_membership = (
             HospitalMembership.objects.filter(user_profile=target_user, hospital_id=active_hospital_id).first()
-            if active_hospital_id else None
+            if active_hospital_id
+            else HospitalMembership.objects.filter(user_profile=target_user).first()
         )
         if 'branch_id' in data and data['branch_id']:
             target_branch = Branch.objects.filter(id=data['branch_id']).first()
-            if target_branch and active_hospital_id and not getattr(request, 'is_platform_super_admin', False):
+            if target_branch and not is_top_level_super and active_hospital_id:
                 if str(target_branch.hospital_id) != str(active_hospital_id):
                     return Response(
                         {'error': 'Access Denied (Cross-Tenant Violation): Cannot assign staff to another hospital branch.'},
                         status=status.HTTP_403_FORBIDDEN
                     )
+        if 'department_id' in data and data['department_id']:
+            target_dept = Department.objects.filter(id=data['department_id']).first()
+            if target_dept and not is_top_level_super and active_hospital_id:
+                if target_dept.hospital_id and str(target_dept.hospital_id) != str(active_hospital_id):
+                    return Response(
+                        {'error': 'Access Denied (Cross-Tenant Violation): Cannot assign staff to another hospital department.'},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+
+        normalized_allowed_modules = None
+        has_allowed_modules_update = 'allowed_modules' in data
+        if has_allowed_modules_update:
+            raw_mods = data['allowed_modules']
+            normalized_allowed_modules = (
+                [str(m).upper().strip() for m in raw_mods if str(m).strip()]
+                if raw_mods is not None
+                else None
+            )
 
         if hasattr(target_user, 'staff_profile'):
             sp = target_user.staff_profile
             updated_sp_fields = []
             if 'branch_id' in data:
                 branch = Branch.objects.filter(id=data['branch_id']).first()
-                if branch and (not active_hospital_id or str(sp.hospital_id) == str(active_hospital_id)):
+                if branch and (is_top_level_super or not active_hospital_id or str(sp.hospital_id) == str(active_hospital_id)):
                     sp.branch = branch
                     updated_sp_fields.append('branch')
             if 'department_id' in data:
                 dept = Department.objects.filter(id=data['department_id']).first() if data['department_id'] else None
-                if not active_hospital_id or str(sp.hospital_id) == str(active_hospital_id):
+                if is_top_level_super or not active_hospital_id or str(sp.hospital_id) == str(active_hospital_id):
                     sp.department = dept
                     updated_sp_fields.append('department')
             if 'designation' in data:
                 sp.designation = data['designation']
                 updated_sp_fields.append('designation')
+            if 'staff_status' in data:
+                sp.status = data['staff_status']
+                updated_sp_fields.append('status')
+                # Keep user_profile.is_active synced when suspending/resigning/reactivating
+                if data['staff_status'] in (StaffStatus.SUSPENDED, StaffStatus.RESIGNED) and 'is_active' not in data:
+                    target_user.is_active = False
+                    target_user.save(update_fields=['is_active'])
+                elif data['staff_status'] == StaffStatus.ACTIVE and 'is_active' not in data:
+                    target_user.is_active = True
+                    target_user.save(update_fields=['is_active'])
+            elif 'is_active' in data:
+                sp.status = StaffStatus.ACTIVE if data['is_active'] else StaffStatus.SUSPENDED
+                updated_sp_fields.append('status')
+            if has_allowed_modules_update:
+                sp.custom_allowed_modules = normalized_allowed_modules
+                updated_sp_fields.append('custom_allowed_modules')
 
             if updated_sp_fields:
                 sp.save(update_fields=updated_sp_fields)
@@ -369,9 +488,17 @@ class UserManagementDetailView(views.APIView):
             if 'department_id' in data:
                 target_membership.department = Department.objects.filter(id=data['department_id']).first() if data['department_id'] else None
                 updated_m_fields.append('department')
-            if 'is_active' in data:
+            if 'staff_status' in data:
+                target_membership.membership_status = (
+                    MembershipStatus.ACTIVE if data['staff_status'] == StaffStatus.ACTIVE else MembershipStatus.SUSPENDED
+                )
+                updated_m_fields.append('membership_status')
+            elif 'is_active' in data:
                 target_membership.membership_status = MembershipStatus.ACTIVE if data['is_active'] else MembershipStatus.SUSPENDED
                 updated_m_fields.append('membership_status')
+            if has_allowed_modules_update:
+                target_membership.custom_allowed_modules = normalized_allowed_modules
+                updated_m_fields.append('custom_allowed_modules')
             if updated_m_fields:
                 target_membership.save(update_fields=updated_m_fields)
 
@@ -392,6 +519,85 @@ class UserManagementDetailView(views.APIView):
         )
 
         return Response({'message': f'User {target_user.email} updated successfully.'}, status=status.HTTP_200_OK)
+
+
+class StaffPasswordResetView(views.APIView):
+    """
+    Allows Hospital Admin (strictly for their own hospital's employees) or Super Admin
+    to reset an employee's password directly in Supabase Auth and Django User.
+    """
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        requester = get_requester_profile(request)
+        effective_role, own_hospital_id, is_top_level_super = _resolve_effective_role_and_hospital(request, requester)
+
+        if not is_top_level_super and effective_role != RoleEnum.HOSPITAL_ADMIN:
+            return Response(
+                {'error': 'Only Super Admin or Hospital Admin can reset employee passwords.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        target_user = UserProfile.objects.select_related('role', 'staff_profile').filter(id=pk).first()
+        if not target_user:
+            return Response({'error': 'Employee account not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        # Strict hospital-wise isolation
+        if not is_top_level_super:
+            belongs_to_hospital = (
+                own_hospital_id
+                and (
+                    HospitalMembership.objects.filter(user_profile=target_user, hospital_id=own_hospital_id).exists()
+                    or (hasattr(target_user, 'staff_profile') and target_user.staff_profile and str(target_user.staff_profile.hospital_id) == str(own_hospital_id))
+                )
+            )
+            if not belongs_to_hospital or target_user.role.name in (RoleEnum.SUPER_ADMIN, RoleEnum.PLATFORM_SUPER_ADMIN):
+                return Response(
+                    {'error': 'Access Denied (Cross-Tenant Violation): You can only reset passwords for employees of your own hospital.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        from django.contrib.auth import get_user_model
+        from apps.authentication.supabase_admin import (
+            generate_secure_password,
+            reset_supabase_user_password,
+        )
+
+        new_password = (request.data.get('new_password') or '').strip() or generate_secure_password('Merugu')
+        if len(new_password) < 8:
+            return Response({'error': 'Password must be at least 8 characters long.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        supabase_synced = reset_supabase_user_password(
+            target_user.supabase_user_id,
+            new_password,
+            email=target_user.email,
+        )
+
+        DjangoUser = get_user_model()
+        dj_user = DjangoUser.objects.filter(username=str(target_user.supabase_user_id)).first() or DjangoUser.objects.filter(email__iexact=target_user.email).first()
+        if dj_user:
+            dj_user.set_password(new_password)
+            dj_user.save()
+
+        SecurityAuditEvent.objects.create(
+            event_type=SecurityEventType.PASSWORD_RESET_REQUESTED,
+            actor_email=requester.email if requester else 'admin@system.local',
+            target_user_id=target_user.supabase_user_id,
+            target_user_email=target_user.email,
+            details={'reset_by_role': effective_role, 'supabase_synced': supabase_synced},
+        )
+
+        return Response(
+            {
+                'status': 'password_reset',
+                'email': target_user.email,
+                'full_name': target_user.full_name,
+                'new_password': new_password,
+                'supabase_synced': supabase_synced,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class PermissionsListView(views.APIView):
@@ -677,11 +883,23 @@ class SecurityAuditEventsView(views.APIView):
 
     def get(self, request):
         requester = get_requester_profile(request)
-        if not request.user.is_superuser:
-            if not requester or requester.role.name not in [RoleEnum.SUPER_ADMIN, RoleEnum.HOSPITAL_ADMIN, RoleEnum.AUDITOR]:
+        effective_role, own_hospital_id, is_top_level_super = _resolve_effective_role_and_hospital(request, requester)
+        if not is_top_level_super:
+            if not requester or effective_role not in [RoleEnum.HOSPITAL_ADMIN, RoleEnum.AUDITOR]:
                 return Response({'error': 'Auditor or Administrator privileges required to inspect security logs.'}, status=status.HTTP_403_FORBIDDEN)
 
         qs = SecurityAuditEvent.objects.all()
+        # Strict hospital-wise isolation: Hospital Admin / Auditor ONLY see events for their own hospital's users
+        if not is_top_level_super:
+            if not own_hospital_id:
+                return Response([], status=status.HTTP_200_OK)
+            hospital_emails = list(
+                UserProfile.objects.filter(
+                    Q(hospital_memberships__hospital_id=own_hospital_id) |
+                    Q(staff_profile__hospital_id=own_hospital_id)
+                ).values_list('email', flat=True).distinct()
+            )
+            qs = qs.filter(Q(actor_email__in=hospital_emails) | Q(target_user_email__in=hospital_emails))
 
         event_type = request.query_params.get('event_type')
         if event_type:

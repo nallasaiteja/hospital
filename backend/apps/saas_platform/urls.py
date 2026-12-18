@@ -17,6 +17,8 @@ from apps.saas_platform.views import (
     PlatformSubscriptionListCreateView,
     PlatformAuditLogListView,
     TenantSettingsView,
+    ServedHospitalsMetricsView,
+    SuperAdminRegisterHospitalWithAdminView,
 )
 from apps.saas_platform.license_views import (
     LicenseStatusView,
@@ -48,6 +50,10 @@ urlpatterns = [
     path('plans/<uuid:pk>/', PlatformPlanDetailView.as_view(), name='platform-plan-detail'),
     path('subscriptions/', PlatformSubscriptionListCreateView.as_view(), name='platform-subscriptions'),
     path('audit-logs/', PlatformAuditLogListView.as_view(), name='platform-audit-logs'),
+
+    # Super Admin / Platform Admin Served Hospitals Aggregate Metrics & Direct Registration with Linked Admin
+    path('served-hospitals-metrics/', ServedHospitalsMetricsView.as_view(), name='served-hospitals-metrics'),
+    path('hospitals/register-with-admin/', SuperAdminRegisterHospitalWithAdminView.as_view(), name='register-hospital-with-admin'),
 
     # Tenant Self-Configuration & Onboarding
     path('tenant/settings/', TenantSettingsView.as_view(), name='tenant-settings'),

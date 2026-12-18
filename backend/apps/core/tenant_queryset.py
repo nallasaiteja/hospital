@@ -11,7 +11,8 @@ def filter_queryset_by_tenant(queryset, request):
 
     active_hospital_id = getattr(request, 'active_hospital_id', None)
     if not active_hospital_id:
-        return queryset
+        # Fail-closed: never expose cross-tenant records if hospital membership is unverified
+        return queryset.none()
 
     model = queryset.model
     field_names = {f.name for f in model._meta.get_fields()}

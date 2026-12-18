@@ -1282,7 +1282,7 @@ export const UsersRolesPage: React.FC = () => {
                 required
                 value={provisionData.email}
                 onChange={(e) => setProvisionData({ ...provisionData, email: e.target.value })}
-                placeholder="staff.name@aurahospital.com"
+                placeholder="staff.name@meruguhmis.com"
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-slate-200"
               />
             </div>

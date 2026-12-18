@@ -6,10 +6,12 @@ import json
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
 django.setup()
 
-from apps.authentication.models import Role, RoleEnum, UserProfile, StaffProfile, PatientProfile, StaffStatus
+from apps.authentication.models import (
+    Role, RoleEnum, UserProfile, StaffProfile, PatientProfile, StaffStatus,
+    HospitalMembership, MembershipStatus,
+)
 from apps.core.models import Branch, Department
 from django.contrib.auth import get_user_model
-
 from django.conf import settings
 
 User = get_user_model()
@@ -23,10 +25,14 @@ headers = {
     'Content-Type': 'application/json'
 }
 
-# Fetch existing Supabase users
-req = urllib.request.Request(f'{SUPABASE_URL}/auth/v1/admin/users', headers=headers)
+# Fetch existing Supabase users (up to 1000)
+req = urllib.request.Request(f'{SUPABASE_URL}/auth/v1/admin/users?per_page=1000', headers=headers)
 with urllib.request.urlopen(req) as resp:
-    existing_users = {u['email']: u['id'] for u in json.loads(resp.read().decode()).get('users', [])}
+    existing_users = {
+        u['email'].lower(): u['id']
+        for u in json.loads(resp.read().decode()).get('users', [])
+        if u.get('email')
+    }
 
 main_branch = Branch.objects.filter(code='AURA-MAIN').first() or Branch.objects.first()
 dept_med = Department.objects.filter(code='MED').first() or Department.objects.first()
@@ -40,7 +46,8 @@ dept_rad = Department.objects.filter(code='RAD').first() or dept_path
 
 accounts = [
     {
-        'email': 'admin.demo@aurahospital.com',
+        'email': 'admin.demo@meruguhmis.com',
+        'legacy_email': 'admin.demo@aurahospital.com',
         'first_name': 'Admin',
         'last_name': 'Super',
         'role_enum': RoleEnum.SUPER_ADMIN,
@@ -50,7 +57,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'hospital.admin@aurahospital.com',
+        'email': 'hospital.admin@meruguhmis.com',
+        'legacy_email': 'hospital.admin@aurahospital.com',
         'first_name': 'Vikram',
         'last_name': 'Singhania',
         'role_enum': RoleEnum.HOSPITAL_ADMIN,
@@ -60,7 +68,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'branch.manager@aurahospital.com',
+        'email': 'branch.manager@meruguhmis.com',
+        'legacy_email': 'branch.manager@aurahospital.com',
         'first_name': 'Siddharth',
         'last_name': 'Kapoor',
         'role_enum': RoleEnum.BRANCH_MANAGER,
@@ -70,7 +79,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'medical.director@aurahospital.com',
+        'email': 'medical.director@meruguhmis.com',
+        'legacy_email': 'medical.director@aurahospital.com',
         'first_name': 'Bhaskar',
         'last_name': 'Chatterjee',
         'role_enum': RoleEnum.MEDICAL_DIRECTOR,
@@ -83,7 +93,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'doctor.demo@aurahospital.com',
+        'email': 'doctor.demo@meruguhmis.com',
+        'legacy_email': 'doctor.demo@aurahospital.com',
         'first_name': 'Ananya',
         'last_name': 'Deshmukh',
         'role_enum': RoleEnum.DOCTOR,
@@ -96,7 +107,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'surgeon.drsharma@hospital.com',
+        'email': 'surgeon.drsharma@meruguhmis.com',
+        'legacy_email': 'surgeon.drsharma@hospital.com',
         'first_name': 'Alok',
         'last_name': 'Sharma',
         'role_enum': RoleEnum.DOCTOR,
@@ -109,7 +121,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'anesthesia.drpriya@hospital.com',
+        'email': 'anesthesia.drpriya@meruguhmis.com',
+        'legacy_email': 'anesthesia.drpriya@hospital.com',
         'first_name': 'Priya',
         'last_name': 'Varma',
         'role_enum': RoleEnum.DOCTOR,
@@ -122,7 +135,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'nurse.demo@aurahospital.com',
+        'email': 'nurse.demo@meruguhmis.com',
+        'legacy_email': 'nurse.demo@aurahospital.com',
         'first_name': 'Mary',
         'last_name': 'Joseph',
         'role_enum': RoleEnum.NURSE,
@@ -132,7 +146,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'receptionist.demo@aurahospital.com',
+        'email': 'receptionist.demo@meruguhmis.com',
+        'legacy_email': 'receptionist.demo@aurahospital.com',
         'first_name': 'Ramu',
         'last_name': 'Govind',
         'role_enum': RoleEnum.RECEPTIONIST,
@@ -142,7 +157,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'billing.demo@aurahospital.com',
+        'email': 'billing.demo@meruguhmis.com',
+        'legacy_email': 'billing.demo@aurahospital.com',
         'first_name': 'Suresh',
         'last_name': 'Menon',
         'role_enum': RoleEnum.BILLING_EXECUTIVE,
@@ -152,7 +168,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'lab.demo@aurahospital.com',
+        'email': 'lab.demo@meruguhmis.com',
+        'legacy_email': 'lab.demo@aurahospital.com',
         'first_name': 'Rajesh',
         'last_name': 'Kumar',
         'role_enum': RoleEnum.LAB_TECHNICIAN,
@@ -162,7 +179,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'radiology.demo@aurahospital.com',
+        'email': 'radiology.demo@meruguhmis.com',
+        'legacy_email': 'radiology.demo@aurahospital.com',
         'first_name': 'Sunita',
         'last_name': 'Rao',
         'role_enum': RoleEnum.RADIOLOGY_TECHNICIAN,
@@ -172,7 +190,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'pharmacist.demo@aurahospital.com',
+        'email': 'pharmacist.demo@meruguhmis.com',
+        'legacy_email': 'pharmacist.demo@aurahospital.com',
         'first_name': 'Kavita',
         'last_name': 'Reddy',
         'role_enum': RoleEnum.PHARMACIST,
@@ -182,7 +201,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'inventory.demo@aurahospital.com',
+        'email': 'inventory.demo@meruguhmis.com',
+        'legacy_email': 'inventory.demo@aurahospital.com',
         'first_name': 'Manoj',
         'last_name': 'Verma',
         'role_enum': RoleEnum.INVENTORY_MANAGER,
@@ -192,7 +212,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'procurement.demo@aurahospital.com',
+        'email': 'procurement.demo@meruguhmis.com',
+        'legacy_email': 'procurement.demo@aurahospital.com',
         'first_name': 'Deepak',
         'last_name': 'Saxena',
         'role_enum': RoleEnum.PROCUREMENT_OFFICER,
@@ -202,7 +223,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'finance.manager@aurahospital.com',
+        'email': 'finance.manager@meruguhmis.com',
+        'legacy_email': 'finance.manager@aurahospital.com',
         'first_name': 'Meenakshi',
         'last_name': 'Sundaram',
         'role_enum': RoleEnum.FINANCE_MANAGER,
@@ -212,7 +234,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'investment.demo@aurahospital.com',
+        'email': 'investment.demo@meruguhmis.com',
+        'legacy_email': 'investment.demo@aurahospital.com',
         'first_name': 'Pradeep',
         'last_name': 'Tandon',
         'role_enum': RoleEnum.INVESTMENT_MANAGER,
@@ -222,7 +245,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'insurance.demo@aurahospital.com',
+        'email': 'insurance.demo@meruguhmis.com',
+        'legacy_email': 'insurance.demo@aurahospital.com',
         'first_name': 'Pooja',
         'last_name': 'Bhatia',
         'role_enum': RoleEnum.INSURANCE_COORDINATOR,
@@ -232,7 +256,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'hr.manager@aurahospital.com',
+        'email': 'hr.manager@meruguhmis.com',
+        'legacy_email': 'hr.manager@aurahospital.com',
         'first_name': 'Radha',
         'last_name': 'Krishnan',
         'role_enum': RoleEnum.HR_MANAGER,
@@ -242,7 +267,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'dept.head@aurahospital.com',
+        'email': 'dept.head@meruguhmis.com',
+        'legacy_email': 'dept.head@aurahospital.com',
         'first_name': 'Sanjay',
         'last_name': 'Gupta',
         'role_enum': RoleEnum.DEPARTMENT_HEAD,
@@ -255,7 +281,8 @@ accounts = [
         'is_staff': True,
     },
     {
-        'email': 'patient.demo@aurahospital.com',
+        'email': 'patient.demo@meruguhmis.com',
+        'legacy_email': 'patient.demo@aurahospital.com',
         'first_name': 'Rahul',
         'last_name': 'Sharma',
         'role_enum': RoleEnum.PATIENT,
@@ -264,20 +291,35 @@ accounts = [
 ]
 
 for acc in accounts:
-    email = acc['email']
+    email = acc['email'].lower()
+    legacy_email = acc.get('legacy_email', '').lower()
     first_name = acc['first_name']
     last_name = acc['last_name']
     role_enum = acc['role_enum']
-    
-    # 1. Ensure in Supabase
+
+    # 1. Ensure / migrate in Supabase Auth (in-place rename if legacy email exists)
     if email in existing_users:
         uid = existing_users[email]
         update_url = f'{SUPABASE_URL}/auth/v1/admin/users/{uid}'
-        body = json.dumps({'password': DEMO_PASSWORD, 'email_confirm': True}).encode()
+        body = json.dumps({'email': email, 'password': DEMO_PASSWORD, 'email_confirm': True}).encode()
         r = urllib.request.Request(update_url, headers=headers, data=body, method='PUT')
         with urllib.request.urlopen(r) as resp:
             pass
         print(f'Supabase updated password for: {email}')
+    elif legacy_email and legacy_email in existing_users:
+        uid = existing_users[legacy_email]
+        update_url = f'{SUPABASE_URL}/auth/v1/admin/users/{uid}'
+        body = json.dumps({
+            'email': email,
+            'password': DEMO_PASSWORD,
+            'email_confirm': True,
+            'user_metadata': {'first_name': first_name, 'last_name': last_name, 'role': role_enum.value}
+        }).encode()
+        r = urllib.request.Request(update_url, headers=headers, data=body, method='PUT')
+        with urllib.request.urlopen(r) as resp:
+            pass
+        existing_users[email] = uid
+        print(f'Supabase migrated email: {legacy_email} -> {email} ({uid})')
     else:
         create_url = f'{SUPABASE_URL}/auth/v1/admin/users'
         body = json.dumps({
@@ -293,11 +335,15 @@ for acc in accounts:
             existing_users[email] = uid
         print(f'Supabase created user: {email} ({uid})')
 
-    # 2. Ensure in Django User
+    # 2. Ensure / update Django User
     user, _ = User.objects.get_or_create(
         username=str(uid),
         defaults={'email': email, 'is_active': True, 'first_name': first_name, 'last_name': last_name}
     )
+    user.email = email
+    user.first_name = first_name
+    user.last_name = last_name
+    user.is_active = True
     user.set_password(DEMO_PASSWORD)
     user.save()
 
@@ -318,7 +364,7 @@ for acc in accounts:
         }
     )
 
-    # 4. Attach Staff or Patient Profile
+    # 4. Attach Staff or Patient Profile + HospitalMembership
     if acc['is_staff']:
         emp_id = acc['emp_id']
         designation = acc['designation']
@@ -341,7 +387,19 @@ for acc in accounts:
             user_profile=profile,
             defaults=staff_defaults
         )
-        print(f'   Linked Staff Profile: {emp_id} ({designation})')
+        HospitalMembership.objects.update_or_create(
+            hospital=main_branch.hospital,
+            user_profile=profile,
+            defaults={
+                'role': role_obj,
+                'branch': main_branch,
+                'department': acc['department'],
+                'employee_id': emp_id,
+                'membership_status': MembershipStatus.ACTIVE,
+                'is_primary': True,
+            }
+        )
+        print(f'   Linked Staff Profile & Membership: {emp_id} ({designation})')
     else:
         PatientProfile.objects.update_or_create(
             user_profile=profile,
@@ -354,4 +412,4 @@ for acc in accounts:
         )
         print(f'   Linked Patient Profile: MRN-2026-DEMO01')
 
-print('\nALL DEMO ACCOUNTS READY!')
+print('\nALL DEMO ACCOUNTS MIGRATED & READY (@meruguhmis.com)!')

@@ -56,16 +56,56 @@ class BranchListView(APIView):
 
 class PatientListView(APIView):
     """
-    Returns registered patients with search filtering strictly scoped to the active hospital tenant.
+    Returns registered patients with search filtering strictly scoped to the active hospital tenant
+    and verified role/module permissions.
     """
     permission_classes = [IsAuthenticated]
     rbac_module = 'PATIENTS'
 
     def get(self, request):
-        from apps.authentication.models import PatientProfile
+        from apps.authentication.models import PatientProfile, RoleEnum
+        from apps.authentication.permissions import resolve_user_profile
+        from apps.authentication.rbac_matrix import get_effective_module_permissions
         from apps.authentication.serializers import PatientProfileSerializer
         from apps.core.tenant_queryset import filter_queryset_by_tenant, validate_branch_belongs_to_tenant
         from django.db.models import Q
+
+        prof = resolve_user_profile(request)
+        if not prof or not prof.role:
+            return Response({'error': 'Access denied: authenticated user profile and role required.'}, status=status.HTTP_403_FORBIDDEN)
+
+        active_membership = getattr(request, 'active_membership', None)
+        role_name = (
+            active_membership.role.name
+            if (active_membership and active_membership.role)
+            else prof.role.name
+        )
+
+        # Patients may only ever read their own patient record
+        if role_name == RoleEnum.PATIENT:
+            own_qs = PatientProfile.objects.select_related('user_profile', 'primary_branch', 'hospital').filter(user_profile=prof)
+            return Response(PatientProfileSerializer(own_qs, many=True).data, status=status.HTTP_200_OK)
+
+        # Verify role + custom module permission for PATIENTS
+        custom_mods = None
+        if active_membership and active_membership.custom_allowed_modules is not None:
+            custom_mods = active_membership.custom_allowed_modules
+        elif hasattr(prof, 'staff_profile') and prof.staff_profile and prof.staff_profile.custom_allowed_modules is not None:
+            custom_mods = prof.staff_profile.custom_allowed_modules
+
+        eff_perms = get_effective_module_permissions(role_name, custom_mods)
+        if 'PATIENTS' not in eff_perms and not getattr(request.user, 'is_superuser', False):
+            return Response(
+                {'error': 'Access denied: your role does not have permission to view patient records.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        # Require verified hospital membership for non-platform super admins
+        if not getattr(request, 'is_platform_super_admin', False) and not getattr(request, 'active_hospital_id', None):
+            return Response(
+                {'error': 'Access denied: verified hospital membership is required to access patient records.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         qs = PatientProfile.objects.select_related('user_profile', 'primary_branch', 'hospital').all()
         qs = filter_queryset_by_tenant(qs, request)
