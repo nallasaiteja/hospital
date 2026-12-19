@@ -109,6 +109,33 @@ class AppointmentViewSet(viewsets.ModelViewSet):
         if not appointment_date:
             return Response({'error': 'Appointment date is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
+        # Validate date is today or in the future, and if today, time_slot is not in the past
+        import datetime as _dt
+        try:
+            parsed_appt_date = _dt.date.fromisoformat(str(appointment_date))
+        except ValueError:
+            return Response({'error': 'Invalid appointment_date format. Use YYYY-MM-DD.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        now_local = timezone.localtime(timezone.now())
+        if parsed_appt_date < now_local.date():
+            return Response(
+                {'error': 'Cannot book an appointment on a past date. Please select today or a future date.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if parsed_appt_date == now_local.date() and time_slot:
+            try:
+                slot_start_part = str(time_slot).split('-')[0].strip()
+                if len(slot_start_part) == 5:
+                    slot_start_part += ':00'
+                parsed_slot_time = _dt.time.fromisoformat(slot_start_part)
+                if parsed_slot_time < now_local.time():
+                    return Response(
+                        {'error': f"Time slot '{time_slot}' has already passed for today. Please choose an upcoming time slot or a future date."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            except ValueError:
+                pass
+
         patient = PatientProfile.objects.select_related('user_profile', 'primary_branch').filter(id=patient_id).first()
         if not patient:
             return Response({'error': 'Valid patient profile not found.'}, status=status.HTTP_404_NOT_FOUND)

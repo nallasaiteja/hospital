@@ -211,6 +211,22 @@ class DoctorAvailableSlotsView(views.APIView):
         if not doctor:
             return Response({'error': 'Doctor not found.'}, status=status.HTTP_404_NOT_FOUND)
 
+        now_local = timezone.localtime(timezone.now())
+        today_local = now_local.date()
+
+        # Block past dates — allow today and any future date
+        if target_date < today_local:
+            return Response({
+                'doctor_id': str(doctor.id),
+                'doctor_name': doctor.user_profile.full_name,
+                'date': str(target_date),
+                'is_on_leave': False,
+                'is_today': False,
+                'current_time': now_local.strftime('%H:%M'),
+                'message': 'Past dates cannot be booked. Please select today or a future date.',
+                'slots': []
+            })
+
         # 1. Check if doctor is on approved leave
         leave = DoctorLeave.objects.filter(
             doctor=doctor,
@@ -257,7 +273,9 @@ class DoctorAvailableSlotsView(views.APIView):
 
         booked_slots_map = {appt.time_slot: appt for appt in booked_appts}
 
-        # 4. Generate discrete time slots
+        # 4. Generate discrete time slots (if today, strictly omit slots earlier than current local time)
+        is_today = target_date == today_local
+        now_time = now_local.time()
         slots = []
         for sched in schedules:
             curr_dt = datetime.combine(target_date, sched.start_time)
@@ -265,6 +283,10 @@ class DoctorAvailableSlotsView(views.APIView):
             delta = timedelta(minutes=sched.slot_duration_minutes)
 
             while curr_dt + delta <= end_dt:
+                if is_today and curr_dt.time() < now_time:
+                    curr_dt += delta
+                    continue
+
                 slot_start = curr_dt.strftime('%H:%M')
                 slot_end = (curr_dt + delta).strftime('%H:%M')
                 slot_label = f"{slot_start} - {slot_end}"
@@ -296,7 +318,14 @@ class DoctorAvailableSlotsView(views.APIView):
             'department_name': doctor.department.name if doctor.department else 'General',
             'consultation_fee': str(doctor.consultation_fee or Decimal('500.00')),
             'date': str(target_date),
+            'is_today': is_today,
+            'current_time': now_local.strftime('%H:%M'),
             'is_on_leave': False,
+            'message': (
+                f'All clinic slots for today have passed (current time: {now_local.strftime("%I:%M %p")}). Please select tomorrow or a future date.'
+                if (is_today and len(slots) == 0)
+                else ''
+            ),
             'slots': slots
         })
 
