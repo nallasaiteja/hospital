@@ -2686,4 +2686,38 @@ class CashFlowForecastAssumption(BaseUUIDModel):
         return f"{self.name} ({self.horizon_days} Days Horizon)"
 
 
+class ReceptionEODHandover(BaseUUIDModel):
+    """
+    End-of-Day (EOD) Front-Desk Billing Handover Register.
+    Receptionist enters total collected amount and their name at day-end so next-day
+    staff and management can review daily closing totals, collector accountability,
+    and variance against system-recorded payments.
+    """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, null=True, blank=True, related_name='eod_handovers')
+    handover_date = models.DateField(default=timezone.localdate, db_index=True)
+    receptionist_name = models.CharField(max_length=150)
+    submitted_by = models.ForeignKey(
+        'authentication.UserProfile',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='submitted_eod_handovers',
+    )
+    shift_label = models.CharField(max_length=50, default='Full Day')
+    entered_total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    cash_collected = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    online_collected = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    system_calculated_total = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    variance_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'hms_reception_eod_handovers'
+        ordering = ['-handover_date', '-created_at']
+
+    def __str__(self):
+        return f"EOD {self.handover_date} — {self.receptionist_name} (₹{self.entered_total_amount})"
+
+
 

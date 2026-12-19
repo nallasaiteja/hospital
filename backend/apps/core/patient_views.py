@@ -277,38 +277,48 @@ class PatientManagementView(APIView):
         norm_aadhaar = _re.sub(r'\D', '', aadhaar_raw)
         ref_phone_raw = (data.get('referred_by_phone') or '').strip()
 
-        if not first_name:
-            field_errors['first_name'] = 'First name is required.'
-        if not last_name:
-            field_errors['last_name'] = 'Last name is required.'
+        name_re = _re.compile(r"^[A-Za-z]+(?:[ '\-.][A-Za-z]+)*$")
+        place_re = _re.compile(r"^[A-Za-z]+(?:[ '\-/][A-Za-z]+)*$")
+        mobile_re = _re.compile(r"^[6-9]\d{9}$")
+        aadhaar_re = _re.compile(r"^[2-9]\d{11}$")
+        pin_re = _re.compile(r"^[1-9]\d{5}$")
+
+        if not first_name or len(first_name) < 2 or not name_re.match(first_name):
+            field_errors['first_name'] = 'First name must be at least 2 letters (no numbers or symbols).'
+        if not last_name or len(last_name) < 2 or not name_re.match(last_name):
+            field_errors['last_name'] = 'Last name must be at least 2 letters (no numbers or symbols).'
         if not dob_val:
             field_errors['date_of_birth'] = 'Date of birth is required.'
         elif dob_val > datetime.date.today():
             field_errors['date_of_birth'] = 'Date of birth cannot be in the future.'
+        elif dob_val < datetime.date.today().replace(year=datetime.date.today().year - 120):
+            field_errors['date_of_birth'] = 'Date of birth cannot be more than 120 years ago.'
         if not gender_val:
             field_errors['gender'] = 'Gender is required.'
         if not blood_group_val:
             field_errors['blood_group'] = 'Blood group is required.'
-        if not norm_aadhaar or len(norm_aadhaar) != 12:
-            field_errors['aadhaar_number'] = 'A valid 12-digit Aadhaar number is required.'
-        if not norm_phone or len(norm_phone) != 10:
-            field_errors['phone_number'] = 'A valid 10-digit mobile phone number is required.'
-        if not address_val:
-            field_errors['address'] = 'Residential address is required.'
-        if not city_val:
-            field_errors['city'] = 'City is required.'
-        if not state_val:
-            field_errors['state'] = 'State is required.'
-        if not postal_val or len(_re.sub(r'\s+', '', postal_val)) < 4:
-            field_errors['postal_code'] = 'Valid postal / PIN code is required.'
-        if not em_name:
-            field_errors['emergency_contact_name'] = 'Emergency contact person name is required.'
-        if not em_relation:
-            field_errors['emergency_contact_relation'] = 'Relationship to patient is required.'
-        if not em_phone_norm or len(em_phone_norm) != 10:
-            field_errors['emergency_contact_phone'] = 'A valid 10-digit emergency contact phone number is required.'
-        if ref_phone_raw and len(_normalize_phone(ref_phone_raw)) != 10:
-            field_errors['referred_by_phone'] = 'Referring doctor phone must be a valid 10-digit number.'
+        if not aadhaar_re.match(norm_aadhaar) or len(set(norm_aadhaar)) == 1:
+            field_errors['aadhaar_number'] = 'Enter a valid 12-digit Aadhaar number (cannot start with 0 or 1 or repeat a single digit).'
+        if not mobile_re.match(norm_phone) or len(set(norm_phone)) == 1:
+            field_errors['phone_number'] = 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.'
+        if not address_val or len(address_val) < 5 or not _re.search(r'[A-Za-z]', address_val):
+            field_errors['address'] = 'Enter a valid residential address (at least 5 characters).'
+        if not city_val or len(city_val) < 2 or not place_re.match(city_val):
+            field_errors['city'] = 'City name must contain letters only (no numbers).'
+        if not state_val or len(state_val) < 2 or not place_re.match(state_val):
+            field_errors['state'] = 'State name must contain letters only (no numbers).'
+        if not pin_re.match(_re.sub(r'\s+', '', postal_val)):
+            field_errors['postal_code'] = 'Enter a valid 6-digit PIN code (cannot start with 0).'
+        if not em_name or len(em_name) < 2 or not name_re.match(em_name):
+            field_errors['emergency_contact_name'] = 'Emergency contact name must contain letters only (min 2 chars).'
+        if not em_relation or len(em_relation) < 2 or not place_re.match(em_relation):
+            field_errors['emergency_contact_relation'] = 'Relationship must contain letters only (e.g. Spouse, Brother).'
+        if not mobile_re.match(em_phone_norm) or len(set(em_phone_norm)) == 1:
+            field_errors['emergency_contact_phone'] = 'Enter a valid 10-digit emergency mobile number starting with 6–9.'
+        if ref_phone_raw:
+            norm_ref = _normalize_phone(ref_phone_raw)
+            if not mobile_re.match(norm_ref) or len(set(norm_ref)) == 1:
+                field_errors['referred_by_phone'] = 'Referring doctor phone must be a valid 10-digit mobile number starting with 6–9.'
 
         if field_errors:
             return Response(

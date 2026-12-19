@@ -58,6 +58,13 @@ from .financial_account_views import (
     AccountReconciliationViewSet, FinancialDocumentViewSet
 )
 from .financial_transaction_views import FinancialTransactionViewSet
+from .reception_billing_views import (
+    ReceptionBillingOverviewView,
+    ReceptionPatientBillLookupView,
+    ReceptionCollectPaymentView,
+    ReceptionEODHandoverView,
+    ReceptionGenerateBillView,
+)
 
 app_name = 'billing_finance'
 
@@ -111,6 +118,11 @@ urlpatterns = [
     path('loans/export-csv/', LoanLiabilityReportExportView.as_view(), name='loan-liability-export-csv'),
     path('', include(router.urls)),
     path('dashboard-stats/', BillingDashboardStatsView.as_view(), name='billing-dashboard-stats'),
+    path('reception-desk/overview/', ReceptionBillingOverviewView.as_view(), name='reception-desk-overview'),
+    path('reception-desk/patient-lookup/', ReceptionPatientBillLookupView.as_view(), name='reception-desk-patient-lookup'),
+    path('reception-desk/collect-payment/', ReceptionCollectPaymentView.as_view(), name='reception-desk-collect-payment'),
+    path('reception-desk/generate-bill/', ReceptionGenerateBillView.as_view(), name='reception-desk-generate-bill'),
+    path('reception-desk/eod-handover/', ReceptionEODHandoverView.as_view(), name='reception-desk-eod-handover'),
     path('insurance/dashboard-stats/', InsuranceDashboardStatsView.as_view(), name='insurance-dashboard-stats'),
     path('insurance/receivables/', InsuranceReceivablesView.as_view(), name='insurance-receivables'),
     path('payments/record/', RecordPaymentView.as_view(), name='payment-record'),
