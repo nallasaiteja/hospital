@@ -179,3 +179,83 @@ class AuditLog(models.Model):
     def delete(self, *args, **kwargs):
         from django.core.exceptions import PermissionDenied
         raise PermissionDenied("Audit logs are immutable and cannot be deleted.")
+
+
+class ComplaintCategory(models.TextChoices):
+    DOCTOR_CLINICAL = 'DOCTOR_CLINICAL', 'Doctor / Clinical Care'
+    NURSING_CARE = 'NURSING_CARE', 'Nursing & Ward Care'
+    RECEPTION_FRONT_DESK = 'RECEPTION_FRONT_DESK', 'Reception & Front Desk'
+    BILLING_OVERCHARGE = 'BILLING_OVERCHARGE', 'Billing & Overcharging'
+    PHARMACY = 'PHARMACY', 'Pharmacy & Medications'
+    LAB_DIAGNOSTICS = 'LAB_DIAGNOSTICS', 'Laboratory & Radiology'
+    FACILITY_CLEANLINESS = 'FACILITY_CLEANLINESS', 'Facility & Cleanliness'
+    STAFF_BEHAVIOR = 'STAFF_BEHAVIOR', 'Staff Conduct & Behavior'
+    OTHER = 'OTHER', 'Other Grievance'
+
+
+class ComplaintSeverity(models.TextChoices):
+    LOW = 'LOW', 'Low'
+    MEDIUM = 'MEDIUM', 'Medium'
+    HIGH = 'HIGH', 'High'
+    CRITICAL = 'CRITICAL', 'Critical'
+
+
+class ComplaintStatus(models.TextChoices):
+    OPEN = 'OPEN', 'Open'
+    UNDER_REVIEW = 'UNDER_REVIEW', 'Under Review'
+    ESCALATED = 'ESCALATED', 'Escalated'
+    RESOLVED = 'RESOLVED', 'Resolved'
+    CLOSED = 'CLOSED', 'Closed'
+
+
+class PatientComplaint(BaseUUIDModel):
+    """
+    Patient Complaint & Upward Hierarchy Escalation record.
+    Automatically routes complaints to superior management roles strictly within
+    the same hospital while hiding the complaint from the accused staff member.
+    """
+    complaint_number = models.CharField(max_length=50, unique=True, db_index=True)
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name='patient_complaints')
+    branch = models.ForeignKey(Branch, on_delete=models.SET_NULL, null=True, blank=True, related_name='patient_complaints')
+    department = models.ForeignKey(Department, on_delete=models.SET_NULL, null=True, blank=True, related_name='patient_complaints')
+    patient = models.ForeignKey(
+        'authentication.PatientProfile',
+        on_delete=models.CASCADE,
+        related_name='complaints',
+    )
+    category = models.CharField(max_length=35, choices=ComplaintCategory.choices, default=ComplaintCategory.OTHER)
+    against_staff = models.ForeignKey(
+        'authentication.StaffProfile',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='complaints_against',
+    )
+    against_staff_name = models.CharField(max_length=150, blank=True)
+    against_role = models.CharField(max_length=50, blank=True)
+    subject = models.CharField(max_length=200)
+    description = models.TextField()
+    severity = models.CharField(max_length=20, choices=ComplaintSeverity.choices, default=ComplaintSeverity.MEDIUM)
+    is_anonymous = models.BooleanField(default=False)
+    routed_to_roles = models.JSONField(default=list, blank=True)
+    escalation_level = models.PositiveSmallIntegerField(default=1)  # 1=Dept/Branch/HR, 2=Hospital Admin, 3=Super Admin
+    status = models.CharField(max_length=20, choices=ComplaintStatus.choices, default=ComplaintStatus.OPEN, db_index=True)
+    resolution_notes = models.TextField(blank=True)
+    internal_remarks = models.TextField(blank=True)
+    handled_by = models.ForeignKey(
+        'authentication.UserProfile',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='handled_complaints',
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'hms_patient_complaints'
+        verbose_name = 'Patient Complaint'
+        verbose_name_plural = 'Patient Complaints'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"[{self.complaint_number}] {self.subject} ({self.status})"

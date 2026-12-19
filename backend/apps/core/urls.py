@@ -12,6 +12,11 @@ from apps.core.patient_views import (
     PatientDuplicatesView,
     PatientMergeView,
 )
+from apps.core.complaint_views import (
+    ComplaintStaffOptionsView,
+    PatientComplaintListCreateView,
+    PatientComplaintDetailView,
+)
 
 app_name = 'core'
 
@@ -30,4 +35,9 @@ urlpatterns = [
     path('patients/<uuid:pk>/consents/', PatientConsentView.as_view(), name='patient-consents'),
     path('patients/<uuid:pk>/consents/<uuid:consent_id>/revoke/', PatientConsentRevokeView.as_view(), name='patient-consent-revoke'),
     path('patients/<uuid:pk>/documents/', PatientDocumentView.as_view(), name='patient-documents'),
+
+    # Patient Complaints & Upward Hierarchy Escalation
+    path('complaints/staff-options/', ComplaintStaffOptionsView.as_view(), name='complaint-staff-options'),
+    path('complaints/', PatientComplaintListCreateView.as_view(), name='complaint-list-create'),
+    path('complaints/<uuid:pk>/', PatientComplaintDetailView.as_view(), name='complaint-detail'),
 ]
