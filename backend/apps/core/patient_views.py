@@ -246,11 +246,125 @@ class PatientManagementView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
+        import re as _re
+
+        def _normalize_phone(raw: str) -> str:
+            digits = _re.sub(r'\D', '', str(raw or ''))
+            if len(digits) == 12 and digits.startswith('91'):
+                return digits[2:]
+            if len(digits) == 11 and digits.startswith('0'):
+                return digits[1:]
+            return digits
+
+        # Strict required field validation with structured per-field errors
+        field_errors = {}
+        first_name = (data.get('first_name') or '').strip()
+        last_name = (data.get('last_name') or '').strip()
+        phone_raw = (data.get('phone_number') or '').strip()
+        norm_phone = _normalize_phone(phone_raw)
+        dob_val = data.get('date_of_birth')
+        gender_val = (data.get('gender') or '').strip()
+        blood_group_val = (data.get('blood_group') or '').strip()
+        address_val = (data.get('address') or '').strip()
+        city_val = (data.get('city') or '').strip()
+        state_val = (data.get('state') or '').strip()
+        postal_val = (data.get('postal_code') or '').strip()
+        em_name = (data.get('emergency_contact_name') or '').strip()
+        em_phone_raw = (data.get('emergency_contact_phone') or '').strip()
+        em_phone_norm = _normalize_phone(em_phone_raw)
+        em_relation = (data.get('emergency_contact_relation') or '').strip()
+        ref_phone_raw = (data.get('referred_by_phone') or '').strip()
+
+        if not first_name:
+            field_errors['first_name'] = 'First name is required.'
+        if not last_name:
+            field_errors['last_name'] = 'Last name is required.'
+        if not dob_val:
+            field_errors['date_of_birth'] = 'Date of birth is required.'
+        elif dob_val > datetime.date.today():
+            field_errors['date_of_birth'] = 'Date of birth cannot be in the future.'
+        if not gender_val:
+            field_errors['gender'] = 'Gender is required.'
+        if not blood_group_val:
+            field_errors['blood_group'] = 'Blood group is required.'
+        if not norm_phone or len(norm_phone) != 10:
+            field_errors['phone_number'] = 'A valid 10-digit mobile phone number is required.'
+        if not address_val:
+            field_errors['address'] = 'Residential address is required.'
+        if not city_val:
+            field_errors['city'] = 'City is required.'
+        if not state_val:
+            field_errors['state'] = 'State is required.'
+        if not postal_val or len(_re.sub(r'\s+', '', postal_val)) < 4:
+            field_errors['postal_code'] = 'Valid postal / PIN code is required.'
+        if not em_name:
+            field_errors['emergency_contact_name'] = 'Emergency contact person name is required.'
+        if not em_relation:
+            field_errors['emergency_contact_relation'] = 'Relationship to patient is required.'
+        if not em_phone_norm or len(em_phone_norm) != 10:
+            field_errors['emergency_contact_phone'] = 'A valid 10-digit emergency contact phone number is required.'
+        if ref_phone_raw and len(_normalize_phone(ref_phone_raw)) != 10:
+            field_errors['referred_by_phone'] = 'Referring doctor phone must be a valid 10-digit number.'
+
+        if field_errors:
+            return Response(
+                {
+                    'error': 'Please complete all required patient registration fields before submitting.',
+                    'code': 'VALIDATION_ERROR',
+                    'field_errors': field_errors,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         branch_id = data['primary_branch_id']
         try:
-            branch = Branch.objects.get(id=branch_id, is_active=True)
+            branch = Branch.objects.select_related('hospital').get(id=branch_id, is_active=True)
         except Branch.DoesNotExist:
-            return Response({'primary_branch_id': ['Branch not found or inactive.']}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {
+                    'error': 'Selected hospital branch was not found or is inactive.',
+                    'code': 'INVALID_BRANCH',
+                    'field_errors': {'primary_branch_id': 'Branch not found or inactive.'},
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Strict hospital-scoped duplicate prevention based on normalized 10-digit phone number
+        dup_qs = PatientProfile.objects.select_related('user_profile').exclude(
+            status=PatientStatusEnum.MERGED
+        ).exclude(
+            user_profile__phone_number=''
+        )
+        if branch.hospital_id:
+            dup_qs = dup_qs.filter(
+                Q(hospital_id=branch.hospital_id) | Q(primary_branch__hospital_id=branch.hospital_id)
+            )
+        else:
+            dup_qs = dup_qs.filter(primary_branch=branch)
+
+        for existing in dup_qs.filter(user_profile__phone_number__icontains=norm_phone[-10:])[:20]:
+            if _normalize_phone(existing.user_profile.phone_number) == norm_phone:
+                existing_name = existing.user_profile.full_name or f"{existing.user_profile.first_name} {existing.user_profile.last_name}".strip()
+                return Response(
+                    {
+                        'error': (
+                            f"Duplicate Patient Detected: Mobile number {norm_phone} is already registered to "
+                            f"{existing_name} ({existing.medical_record_number}). Duplicate registrations are not allowed."
+                        ),
+                        'code': 'DUPLICATE_PATIENT_PHONE',
+                        'field': 'phone_number',
+                        'field_errors': {
+                            'phone_number': f"Already registered to {existing_name} ({existing.medical_record_number})."
+                        },
+                        'existing_patient': {
+                            'id': str(existing.id),
+                            'full_name': existing_name,
+                            'medical_record_number': existing.medical_record_number,
+                            'phone_number': existing.user_profile.phone_number,
+                        },
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
 
         # Patient role
         patient_role, _ = Role.objects.get_or_create(
@@ -258,21 +372,29 @@ class PatientManagementView(APIView):
             defaults={'display_name': 'Patient', 'description': 'Patient self-service portal'}
         )
 
-        email = data.get('email')
+        email = (data.get('email') or '').strip().lower()
         if not email:
             # Generate deterministic fallback email for offline/walk-in patient
             email = f"patient_{uuid.uuid4().hex[:8]}@aurahms.org"
 
-        # Check existing user
-        if UserProfile.objects.filter(email=email).exists():
-            return Response({'email': ['A user with this email address already exists.']}, status=status.HTTP_400_BAD_REQUEST)
+        # Check existing user by email
+        if UserProfile.objects.filter(email__iexact=email).exists():
+            return Response(
+                {
+                    'error': f"A patient account with email '{email}' already exists.",
+                    'code': 'DUPLICATE_PATIENT_EMAIL',
+                    'field': 'email',
+                    'field_errors': {'email': 'A user with this email address already exists.'},
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
         user_profile = UserProfile.objects.create(
             supabase_user_id=uuid.uuid4(),
             email=email,
-            first_name=data['first_name'],
-            last_name=data.get('last_name', ''),
-            phone_number=data.get('phone_number', ''),
+            first_name=first_name,
+            last_name=last_name,
+            phone_number=norm_phone,
             role=patient_role,
             is_verified=True,
             is_active=True,
@@ -288,21 +410,22 @@ class PatientManagementView(APIView):
 
         patient = PatientProfile.objects.create(
             user_profile=user_profile,
+            hospital=branch.hospital,
             primary_branch=branch,
             medical_record_number=mrn,
             status=PatientStatusEnum.ACTIVE,
-            date_of_birth=data.get('date_of_birth'),
-            gender=data.get('gender', GenderEnum.OTHER),
-            blood_group=data.get('blood_group', ''),
+            date_of_birth=dob_val,
+            gender=gender_val or GenderEnum.OTHER,
+            blood_group=blood_group_val,
             photo_url=data.get('photo_url', ''),
-            address=data.get('address', ''),
-            city=data.get('city', ''),
-            state=data.get('state', ''),
-            postal_code=data.get('postal_code', ''),
+            address=address_val,
+            city=city_val,
+            state=state_val,
+            postal_code=postal_val,
             country=data.get('country', 'India'),
-            emergency_contact_name=data.get('emergency_contact_name', ''),
-            emergency_contact_phone=data.get('emergency_contact_phone', ''),
-            emergency_contact_relation=data.get('emergency_contact_relation', ''),
+            emergency_contact_name=em_name,
+            emergency_contact_phone=em_phone_norm,
+            emergency_contact_relation=em_relation,
             allergies=data.get('allergies', []),
             chronic_conditions=data.get('chronic_conditions', []),
             past_medical_history=data.get('past_medical_history', []),
