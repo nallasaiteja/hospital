@@ -203,6 +203,7 @@ class PatientProfileSerializer(serializers.ModelSerializer):
             'social_history',
             'insurance_provider',
             'insurance_policy_number',
+            'aadhaar_number',
             'referred_by_doctor',
             'referred_by_phone',
             'consents_count',
@@ -235,6 +236,7 @@ class PatientProfileInitSerializer(serializers.Serializer):
     chronic_conditions = serializers.ListField(child=serializers.CharField(), required=False, default=list)
     insurance_provider = serializers.CharField(max_length=150, required=False, allow_blank=True)
     insurance_policy_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    aadhaar_number = serializers.CharField(max_length=20, required=False, allow_blank=True)
     referred_by_doctor = serializers.CharField(max_length=150, required=False, allow_blank=True)
     referred_by_phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
 
@@ -278,6 +280,7 @@ class PatientRegistrationSerializer(serializers.Serializer):
     social_history = serializers.CharField(required=False, allow_blank=True)
     insurance_provider = serializers.CharField(max_length=150, required=False, allow_blank=True)
     insurance_policy_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    aadhaar_number = serializers.CharField(max_length=20, required=False, allow_blank=True)
     referred_by_doctor = serializers.CharField(max_length=150, required=False, allow_blank=True)
     referred_by_phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
     # Optional initial consent

@@ -273,6 +273,8 @@ class PatientManagementView(APIView):
         em_phone_raw = (data.get('emergency_contact_phone') or '').strip()
         em_phone_norm = _normalize_phone(em_phone_raw)
         em_relation = (data.get('emergency_contact_relation') or '').strip()
+        aadhaar_raw = (data.get('aadhaar_number') or '').strip()
+        norm_aadhaar = _re.sub(r'\D', '', aadhaar_raw)
         ref_phone_raw = (data.get('referred_by_phone') or '').strip()
 
         if not first_name:
@@ -287,6 +289,8 @@ class PatientManagementView(APIView):
             field_errors['gender'] = 'Gender is required.'
         if not blood_group_val:
             field_errors['blood_group'] = 'Blood group is required.'
+        if not norm_aadhaar or len(norm_aadhaar) != 12:
+            field_errors['aadhaar_number'] = 'A valid 12-digit Aadhaar number is required.'
         if not norm_phone or len(norm_phone) != 10:
             field_errors['phone_number'] = 'A valid 10-digit mobile phone number is required.'
         if not address_val:
@@ -366,6 +370,39 @@ class PatientManagementView(APIView):
                     status=status.HTTP_409_CONFLICT,
                 )
 
+        # Also prevent duplicate Aadhaar number within the same hospital
+        aadhaar_dup_qs = PatientProfile.objects.select_related('user_profile').exclude(
+            status=PatientStatusEnum.MERGED
+        ).filter(aadhaar_number=norm_aadhaar)
+        if branch.hospital_id:
+            aadhaar_dup_qs = aadhaar_dup_qs.filter(
+                Q(hospital_id=branch.hospital_id) | Q(primary_branch__hospital_id=branch.hospital_id)
+            )
+        else:
+            aadhaar_dup_qs = aadhaar_dup_qs.filter(primary_branch=branch)
+        existing_aadhaar = aadhaar_dup_qs.first()
+        if existing_aadhaar:
+            existing_name = existing_aadhaar.user_profile.full_name or f"{existing_aadhaar.user_profile.first_name} {existing_aadhaar.user_profile.last_name}".strip()
+            return Response(
+                {
+                    'error': (
+                        f"Duplicate Patient Detected: Aadhaar number {norm_aadhaar[:4]} {norm_aadhaar[4:8]} {norm_aadhaar[8:]} "
+                        f"is already registered to {existing_name} ({existing_aadhaar.medical_record_number})."
+                    ),
+                    'code': 'DUPLICATE_PATIENT_AADHAAR',
+                    'field': 'aadhaar_number',
+                    'field_errors': {
+                        'aadhaar_number': f"Already registered to {existing_name} ({existing_aadhaar.medical_record_number})."
+                    },
+                    'existing_patient': {
+                        'id': str(existing_aadhaar.id),
+                        'full_name': existing_name,
+                        'medical_record_number': existing_aadhaar.medical_record_number,
+                    },
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
         # Patient role
         patient_role, _ = Role.objects.get_or_create(
             name=RoleEnum.PATIENT,
@@ -434,6 +471,7 @@ class PatientManagementView(APIView):
             social_history=data.get('social_history', ''),
             insurance_provider=data.get('insurance_provider', ''),
             insurance_policy_number=data.get('insurance_policy_number', ''),
+            aadhaar_number=norm_aadhaar,
             referred_by_doctor=data.get('referred_by_doctor', ''),
             referred_by_phone=data.get('referred_by_phone', ''),
         )

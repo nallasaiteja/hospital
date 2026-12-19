@@ -257,6 +257,11 @@ class PatientProfile(BaseUUIDModel):
     social_history = models.TextField(blank=True)
     insurance_provider = models.CharField(max_length=150, blank=True)
     insurance_policy_number = models.CharField(max_length=100, blank=True)
+    aadhaar_number = models.CharField(
+        max_length=20,
+        blank=True,
+        help_text="12-digit Indian Aadhaar Number",
+    )
     referred_by_doctor = models.CharField(
         max_length=150,
         blank=True,
