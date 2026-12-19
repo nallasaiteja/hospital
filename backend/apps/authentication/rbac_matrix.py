@@ -174,6 +174,7 @@ ROLE_MODULE_ACTIONS = {
         'OPD': ['view', 'edit', 'approve'],
         'IPD': ['view', 'create', 'edit', 'approve'],
         'DOCTORS_NURSING': ['view', 'edit', 'approve'],
+        'OT_ICU': ['view', 'create', 'edit', 'approve'],
         'HR_PAYROLL': ['view', 'approve', 'reject'],
         'ASSETS': ['view', 'edit'],
         'REPORTS': ['view', 'export'],
