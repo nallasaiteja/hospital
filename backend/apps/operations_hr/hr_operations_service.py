@@ -2263,13 +2263,29 @@ class HROperationsService:
         """
         Validates schedule conflicts (theatre availability & surgeon availability) and books OT.
         """
+        if not theatre_id:
+            raise ValueError("Please select an Operating Theatre Suite.")
+        if not patient_id:
+            raise ValueError("Please select a Patient.")
+        if not lead_surgeon_id:
+            raise ValueError("Please select a Lead Surgeon.")
+        if not (procedure_name or '').strip():
+            raise ValueError("Procedure name is required.")
+
         theatre = OperatingTheatreSuite.objects.get(id=theatre_id)
         patient = PatientProfile.objects.get(id=patient_id)
         surgeon = StaffProfile.objects.get(id=lead_surgeon_id)
 
         s_date = datetime.date.fromisoformat(str(date_str))
-        s_time = datetime.time.fromisoformat(str(start_time_str))
-        e_time = datetime.time.fromisoformat(str(end_time_str))
+        # Normalize HH:MM or HH:MM:SS
+        st_clean = str(start_time_str).strip()
+        et_clean = str(end_time_str).strip()
+        if len(st_clean) == 5:
+            st_clean += ':00'
+        if len(et_clean) == 5:
+            et_clean += ':00'
+        s_time = datetime.time.fromisoformat(st_clean)
+        e_time = datetime.time.fromisoformat(et_clean)
 
         if e_time <= s_time:
             raise ValueError("Surgery end time must be after start time.")
@@ -2296,14 +2312,14 @@ class HROperationsService:
         if surgeon_conflict:
             raise ValueError(f"Surgeon {surgeon.user_profile.full_name} is already scheduled for another surgery at this time.")
 
-        count = OperationTheatreBooking.objects.count() + 1
-        code = f"OT-{s_date.year}-{count:04d}"
+        import uuid as _uuid
+        code = f"OT-{s_date.year}-{_uuid.uuid4().hex[:6].upper()}"
 
         booking = OperationTheatreBooking.objects.create(
             booking_code=code,
             theatre=theatre,
             patient=patient,
-            procedure_name=procedure_name,
+            procedure_name=procedure_name.strip(),
             scheduled_date=s_date,
             start_time=s_time,
             end_time=e_time,
