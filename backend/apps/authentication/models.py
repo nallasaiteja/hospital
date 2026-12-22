@@ -260,7 +260,17 @@ class PatientProfile(BaseUUIDModel):
     aadhaar_number = models.CharField(
         max_length=20,
         blank=True,
-        help_text="12-digit Indian Aadhaar Number",
+        help_text="12-digit Indian Aadhaar Number (optional)",
+    )
+    govt_id_type = models.CharField(
+        max_length=40,
+        blank=True,
+        help_text="Optional Government Identifier type (AADHAAR, PAN, PASSPORT, DRIVING_LICENSE, VOTER_ID, ABHA, RATION_CARD, OTHER)",
+    )
+    govt_id_number = models.CharField(
+        max_length=60,
+        blank=True,
+        help_text="Optional Government Identifier number",
     )
     referred_by_doctor = models.CharField(
         max_length=150,

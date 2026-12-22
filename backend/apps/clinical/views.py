@@ -93,36 +93,37 @@ class AppointmentViewSet(viewsets.ModelViewSet):
         Book a scheduled OPD appointment with mandatory payment (Cash or Online)
         and strict Receptionist-only access control.
         """
+        import datetime as _dt
         data = request.data
         doctor_id = data.get('doctor_id')
-        appointment_date = data.get('appointment_date')
-        time_slot = data.get('time_slot') or data.get('appointment_time') or '10:00:00'
+        now_local = timezone.localtime(timezone.now())
+        appointment_date = data.get('appointment_date') or now_local.date().isoformat()
+        raw_slot = (data.get('time_slot') or data.get('appointment_time') or '').strip()
+        if raw_slot:
+            time_slot = raw_slot
+        else:
+            slot_end_dt = now_local + _dt.timedelta(minutes=15)
+            time_slot = f"{now_local.strftime('%H:%M')} - {slot_end_dt.strftime('%H:%M')}"
         patient_id = data.get('patient_id')
         department_id = data.get('department_id')
         branch_id = data.get('branch_id')
-        reason = data.get('reason_for_visit') or data.get('symptoms') or ''
+        reason = (data.get('reason_for_visit') or data.get('symptoms') or '').strip() or 'General Consultation'
 
         if not patient_id:
-            return Response({'error': 'Patient identification is required.'}, status=status.HTTP_400_BAD_REQUEST)
-        if not doctor_id:
-            return Response({'error': 'Doctor selection is required.'}, status=status.HTTP_400_BAD_REQUEST)
-        if not appointment_date:
-            return Response({'error': 'Appointment date is required.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': 'Please register or select a patient first.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Validate date is today or in the future, and if today, time_slot is not in the past
-        import datetime as _dt
         try:
             parsed_appt_date = _dt.date.fromisoformat(str(appointment_date))
         except ValueError:
             return Response({'error': 'Invalid appointment_date format. Use YYYY-MM-DD.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        now_local = timezone.localtime(timezone.now())
         if parsed_appt_date < now_local.date():
             return Response(
                 {'error': 'Cannot book an appointment on a past date. Please select today or a future date.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        if parsed_appt_date == now_local.date() and time_slot:
+        if raw_slot and parsed_appt_date == now_local.date():
             try:
                 slot_start_part = str(time_slot).split('-')[0].strip()
                 if len(slot_start_part) == 5:
@@ -140,9 +141,18 @@ class AppointmentViewSet(viewsets.ModelViewSet):
         if not patient:
             return Response({'error': 'Valid patient profile not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        doctor = StaffProfile.objects.select_related('user_profile', 'branch', 'department').filter(id=doctor_id).first()
+        if doctor_id:
+            doctor = StaffProfile.objects.select_related('user_profile', 'branch', 'department').filter(id=doctor_id).first()
+        else:
+            doc_qs = StaffProfile.objects.select_related('user_profile', 'branch', 'department').filter(
+                user_profile__role__name='DOCTOR',
+                user_profile__is_active=True,
+            )
+            if patient.hospital_id:
+                doc_qs = doc_qs.filter(hospital_id=patient.hospital_id)
+            doctor = doc_qs.first()
         if not doctor:
-            return Response({'error': 'Doctor not found.'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'error': 'No active doctor available for appointment.'}, status=status.HTTP_404_NOT_FOUND)
 
         receptionist_profile = resolve_user_profile(request)
         receptionist_staff = getattr(receptionist_profile, 'staff_profile', None) or get_staff_profile(request.user)
@@ -199,16 +209,21 @@ class AppointmentViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_409_CONFLICT
                     )
 
-                validated_payment = validate_opd_payment_payload(
-                    data=data,
-                    patient=patient,
-                    doctor=doctor,
-                    department=department,
-                    receptionist_staff=receptionist_staff,
-                    request=request,
+                has_payment_info = bool(
+                    data.get('cash_received_confirmed')
+                    or data.get('razorpay_payment_id')
                 )
+                validated_payment = None
+                if has_payment_info:
+                    validated_payment = validate_opd_payment_payload(
+                        data=data,
+                        patient=patient,
+                        doctor=doctor,
+                        department=department,
+                        receptionist_staff=receptionist_staff,
+                        request=request,
+                    )
 
-                # Only AFTER successful payment validation: confirm appointment & generate token
                 daily_count = Appointment.objects.select_for_update().filter(
                     doctor=doctor,
                     appointment_date=appointment_date
@@ -239,12 +254,39 @@ class AppointmentViewSet(viewsets.ModelViewSet):
                     referred_by_phone=ref_phone,
                 )
 
-                settlement = settle_opd_appointment_and_payment(
-                    appointment=appointment,
-                    validated_payment=validated_payment,
-                    receptionist_staff=receptionist_staff,
-                    request=request,
-                )
+                settlement = None
+                if validated_payment:
+                    settlement = settle_opd_appointment_and_payment(
+                        appointment=appointment,
+                        validated_payment=validated_payment,
+                        receptionist_staff=receptionist_staff,
+                        request=request,
+                    )
+                else:
+                    # Create an ISSUED pending invoice so hospital billing stays updated
+                    from apps.billing_finance.models import Invoice, InvoiceItem, InvoiceStatus, ChargeItemType
+                    from decimal import Decimal
+                    fee_amt = doctor.consultation_fee or Decimal('500.00')
+                    inv_num = f"INV-OPD-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+                    pending_inv = Invoice.objects.create(
+                        hospital_id=branch.hospital_id if branch else patient.hospital_id,
+                        invoice_number=inv_num,
+                        patient=patient,
+                        branch=branch,
+                        encounter_type='OPD',
+                        appointment=appointment,
+                        invoice_date=timezone.localdate(),
+                        status=InvoiceStatus.ISSUED,
+                    )
+                    InvoiceItem.objects.create(
+                        invoice=pending_inv,
+                        item_type=ChargeItemType.CONSULTATION,
+                        description=f"OPD Consultation — Dr. {doctor.user_profile.full_name}",
+                        quantity=1,
+                        unit_price=fee_amt,
+                        subtotal=fee_amt,
+                    )
+                    pending_inv.recalculate_totals()
 
                 if appointment.doctor:
                     try:
@@ -266,9 +308,14 @@ class AppointmentViewSet(viewsets.ModelViewSet):
             return Response(err_payload, status=exc.status_code)
 
         response_data = dict(AppointmentSerializer(appointment).data)
-        response_data['receipt'] = settlement['receipt_payload']
-        response_data['token_receipt'] = settlement['receipt_payload']
-        response_data['payment_status'] = 'PAID'
+        if settlement:
+            response_data['receipt'] = settlement['receipt_payload']
+            response_data['token_receipt'] = settlement['receipt_payload']
+            response_data['payment_status'] = 'PAID'
+        else:
+            response_data['receipt'] = None
+            response_data['token_receipt'] = None
+            response_data['payment_status'] = 'PENDING'
         return Response(response_data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])

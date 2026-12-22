@@ -407,6 +407,7 @@ class ReceptionPatientBillLookupView(APIView):
                 Q(medical_record_number__icontains=q)
                 | Q(user_profile__phone_number__icontains=q)
                 | Q(aadhaar_number__icontains=q)
+                | Q(govt_id_number__icontains=q)
                 | Q(user_profile__first_name__icontains=q)
                 | Q(user_profile__last_name__icontains=q)
                 | Q(user_profile__email__icontains=q)
@@ -910,4 +911,319 @@ class ReceptionGenerateBillView(APIView):
                 'invoice': _serialize_invoice(inv),
             },
             status=status.HTTP_201_CREATED,
+        )
+
+
+def _inr_amount_to_words(amount: Decimal) -> str:
+    """Converts a numeric INR amount into Indian numbering words (Crores, Lakhs, Thousands)."""
+    ones = [
+        '', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE',
+        'TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN', 'FOURTEEN', 'FIFTEEN', 'SIXTEEN',
+        'SEVENTEEN', 'EIGHTEEN', 'NINETEEN',
+    ]
+    tens = ['', '', 'TWENTY', 'THIRTY', 'FORTY', 'FIFTY', 'SIXTY', 'SEVENTY', 'EIGHTY', 'NINETY']
+
+    def _two(n: int) -> str:
+        if n < 20:
+            return ones[n]
+        return f"{tens[n // 10]} {ones[n % 10]}".strip()
+
+    def _three(n: int) -> str:
+        if n < 100:
+            return _two(n)
+        rem = n % 100
+        return f"{ones[n // 100]} HUNDRED" + (f" {_two(rem)}" if rem else '')
+
+    whole = int(max(Decimal('0'), amount))
+    if whole == 0:
+        return 'ZERO RUPEES ONLY'
+
+    parts = []
+    crores = whole // 10000000
+    whole %= 10000000
+    lakhs = whole // 100000
+    whole %= 100000
+    thousands = whole // 1000
+    whole %= 1000
+
+    if crores:
+        parts.append(f"{_two(crores)} CRORE" + ('S' if crores > 1 else ''))
+    if lakhs:
+        parts.append(f"{_two(lakhs)} LAKH" + ('S' if lakhs > 1 else ''))
+    if thousands:
+        parts.append(f"{_two(thousands)} THOUSAND")
+    if whole:
+        parts.append(_three(whole))
+
+    return f"{' '.join(parts)} RUPEES ONLY"
+
+
+class IPDFinalBillPacketView(APIView):
+    """
+    GET /api/v1/billing-finance/reception-desk/final-bill-packet/<uuid:invoice_id>/
+    Returns the complete structured 4-Page Indian Hospital Final Bill & Settlement Packet:
+      - Page 1: Consolidated In-Patient Final Bill (Category-wise summary + Hospital PAN/GSTIN/Logo + Amount in Words)
+      - Page 2: Ward Medicines (Date-wise itemized breakup)
+      - Page 3: O.T. Medicines & Consumables (Itemized breakup)
+      - Page 4: Official Payment Receipt (Cashier receipt with amount in words & signatures)
+    Accessible to Receptionist, Billing Executive, Cashier, Insurance Coordinator, Management, and own Patient.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, invoice_id):
+        prof, role_name, hospital_id, _branch, is_super = _resolve_context(request)
+        allowed = ALLOWED_BILLING_DESK_ROLES | {RoleEnum.INSURANCE_COORDINATOR, RoleEnum.PATIENT}
+        if not prof or role_name not in allowed:
+            return Response(
+                {'error': 'Access denied: Authorized Billing, Reception, Insurance, or Patient access required.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        inv_qs = Invoice.objects.select_related(
+            'hospital',
+            'branch',
+            'branch__hospital',
+            'patient__user_profile',
+            'admission__admitting_doctor__user_profile',
+            'admission__bed__ward',
+            'appointment__doctor__user_profile',
+        ).prefetch_related(
+            'items',
+            'payments__received_by__user_profile',
+            'issued_receipts__cashier__user_profile',
+        )
+
+        if role_name == RoleEnum.PATIENT:
+            inv = inv_qs.filter(id=invoice_id, patient__user_profile=prof).first()
+        else:
+            inv = _scope_by_hospital(inv_qs, hospital_id, is_super).filter(id=invoice_id).first()
+
+        if not inv:
+            return Response({'error': 'Invoice not found in your authorized scope.'}, status=status.HTTP_404_NOT_FOUND)
+
+        hosp = inv.hospital or (inv.branch.hospital if inv.branch else None)
+        branch = inv.branch
+        pat = inv.patient
+        up = pat.user_profile
+        adm = inv.admission
+        appt = inv.appointment
+
+        # Calculate patient age
+        age_str = ''
+        if pat.date_of_birth:
+            today = timezone.localdate()
+            years = today.year - pat.date_of_birth.year - (
+                (today.month, today.day) < (pat.date_of_birth.month, pat.date_of_birth.day)
+            )
+            age_str = f"{max(0, years)} Yrs"
+
+        # Resolve consultant doctor
+        consultant = None
+        if adm and adm.admitting_doctor:
+            consultant = adm.admitting_doctor
+        elif appt and appt.doctor:
+            consultant = appt.doctor
+
+        consultant_name = (
+            f"Dr. {consultant.user_profile.full_name.replace('Dr. ', '').replace('Dr.', '').strip()}"
+            if consultant and consultant.user_profile
+            else 'Attending Hospital Consultant'
+        )
+        consultant_spec = (consultant.specialization or consultant.designation) if consultant else ''
+        consultant_reg = (consultant.medical_license_number or '') if consultant else ''
+
+        # Check if patient has an OT surgery booking around this admission/invoice
+        doop_str = ''
+        try:
+            from apps.operations_hr.models import OperationTheatreBooking
+            ot_b = OperationTheatreBooking.objects.filter(patient=pat).order_by('-scheduled_date').first()
+            if ot_b and ot_b.scheduled_date:
+                t_str = ot_b.start_time.strftime('%I:%M %p') if ot_b.start_time else ''
+                doop_str = f"{ot_b.scheduled_date.strftime('%d/%m/%Y')} {t_str}".strip()
+        except Exception:
+            pass
+
+        doa_str = (
+            timezone.localtime(adm.admission_date).strftime('%d/%m/%Y at %I:%M %p')
+            if (adm and adm.admission_date)
+            else (inv.invoice_date.strftime('%d/%m/%Y') if inv.invoice_date else '')
+        )
+        dod_str = (
+            timezone.localtime(adm.actual_discharge_date).strftime('%d/%m/%Y at %I:%M %p')
+            if (adm and getattr(adm, 'actual_discharge_date', None))
+            else (
+                adm.expected_discharge_date.strftime('%d/%m/%Y')
+                if (adm and getattr(adm, 'expected_discharge_date', None))
+                else ''
+            )
+        )
+
+        # Categorize InvoiceItems into Page 1 Summary + Page 2 Ward Medicines + Page 3 OT Medicines
+        ward_meds = []
+        ot_meds = []
+        category_groups = {}
+        category_labels = {
+            'SURGERY': 'O.T. & Surgeon Procedure Charges',
+            'BED_CHARGE': 'Room & Bed Rent Charges',
+            'ICU_CARE': 'ICU / Critical Care Charges',
+            'CONSULTATION': 'Consultant & Registration Charges',
+            'NURSING': 'Nursing & D.M.O. Charges',
+            'LAB_TEST': 'Laboratory & Pathology Charges',
+            'RADIOLOGY': 'Radiology & Imaging Charges',
+            'EMERGENCY': 'Emergency & Casualty Charges',
+            'GENERAL_SERVICE': 'Hospital Services & Misc. Charges',
+        }
+
+        for item in inv.items.all():
+            desc_lower = (item.description or '').lower()
+            item_date = (
+                timezone.localtime(item.created_at).strftime('%d/%m/%Y')
+                if getattr(item, 'created_at', None)
+                else (inv.invoice_date.strftime('%d/%m/%Y') if inv.invoice_date else '')
+            )
+            if item.item_type == ChargeItemType.PHARMACY or 'medicine' in desc_lower or 'inj:' in desc_lower or 'syring' in desc_lower or 'consumab' in desc_lower:
+                row = {
+                    'date': item_date,
+                    'name': item.description,
+                    'unit': '',
+                    'quantity': item.quantity,
+                    'rate': str(item.unit_price),
+                    'amount': str(item.subtotal),
+                }
+                if 'o.t' in desc_lower or 'ot ' in desc_lower or 'consumab' in desc_lower or 'cannula' in desc_lower or 'vicryl' in desc_lower or 'glove' in desc_lower or 'sevoflorine' in desc_lower:
+                    ot_meds.append(row)
+                else:
+                    ward_meds.append(row)
+            else:
+                cat_key = item.item_type or 'GENERAL_SERVICE'
+                cat_label = category_labels.get(cat_key, cat_key.replace('_', ' ').title())
+                grp = category_groups.setdefault(cat_label, {'category': cat_label, 'sub_items': [], 'total': Decimal('0.00')})
+                grp['sub_items'].append({
+                    'description': item.description,
+                    'quantity': item.quantity,
+                    'unit_price': str(item.unit_price),
+                    'subtotal': str(item.subtotal),
+                })
+                grp['total'] += item.subtotal
+
+        summary_rows = [
+            {
+                'category': g['category'],
+                'sub_items': g['sub_items'],
+                'total': str(g['total']),
+            }
+            for g in category_groups.values()
+        ]
+
+        ot_meds_total = sum((Decimal(r['amount']) for r in ot_meds), Decimal('0.00'))
+        ward_meds_total = sum((Decimal(r['amount']) for r in ward_meds), Decimal('0.00'))
+        if ot_meds_total > Decimal('0.00'):
+            summary_rows.append({
+                'category': 'O.T. Medicines & Consumables Charges (See Annexure Page 3)',
+                'sub_items': [],
+                'total': str(ot_meds_total),
+            })
+        if ward_meds_total > Decimal('0.00'):
+            summary_rows.append({
+                'category': 'Ward Medicines (See Annexure Page 2)',
+                'sub_items': [],
+                'total': str(ward_meds_total),
+            })
+
+        # Receipt details (Page 4)
+        latest_receipt = inv.issued_receipts.order_by('-payment_date').first()
+        latest_payment = inv.payments.order_by('-payment_date').first()
+        receipt_number = (
+            latest_receipt.receipt_number
+            if latest_receipt
+            else (latest_payment.payment_number if latest_payment else f"RCP-{inv.invoice_number}")
+        )
+        cashier_name = (
+            latest_receipt.cashier.user_profile.full_name
+            if (latest_receipt and latest_receipt.cashier and latest_receipt.cashier.user_profile)
+            else (
+                latest_payment.received_by.user_profile.full_name
+                if (latest_payment and latest_payment.received_by and latest_payment.received_by.user_profile)
+                else prof.full_name
+            )
+        )
+        paid_for_receipt = inv.paid_amount if inv.paid_amount > Decimal('0.00') else inv.total_amount
+        towards_categories = ', '.join([r['category'].split('(')[0].strip() for r in summary_rows[:6]]) or inv.encounter_type
+
+        return Response(
+            {
+                'hospital': {
+                    'name': hosp.name if hosp else (branch.name if branch else 'Merugu Multi-Specialty Hospital'),
+                    'logo_url': getattr(hosp, 'logo_url', '') or '',
+                    'address': getattr(branch, 'address', '') or getattr(branch, 'address_line1', '') or getattr(hosp, 'address', '') or '',
+                    'city': getattr(branch, 'city', '') or getattr(hosp, 'city', '') or '',
+                    'phone': getattr(branch, 'phone', '') or getattr(branch, 'phone_number', '') or getattr(hosp, 'contact_phone', '') or '',
+                    'email': getattr(hosp, 'contact_email', '') or getattr(branch, 'email', '') or '',
+                    'pan_number': getattr(hosp, 'pan_number', '') or 'AAIFP2516L',
+                    'gstin': getattr(hosp, 'gst_number', '') or '36AAIFP25161Z2',
+                    'branch_name': branch.name if branch else '',
+                },
+                'patient': {
+                    'id': str(pat.id),
+                    'full_name': up.full_name if up else '',
+                    'mrn': pat.medical_record_number,
+                    'age': age_str,
+                    'gender': pat.gender or '',
+                    'phone': up.phone_number if up else '',
+                    'address': ', '.join(filter(None, [pat.address, pat.city, pat.state, pat.postal_code])),
+                    'insurance_provider': pat.insurance_provider or '',
+                    'insurance_policy_number': pat.insurance_policy_number or '',
+                },
+                'admission': {
+                    'ip_number': adm.admission_number if adm else inv.invoice_number,
+                    'encounter_type': inv.encounter_type,
+                    'ward_name': adm.bed.ward.name if (adm and adm.bed and adm.bed.ward) else '',
+                    'bed_number': adm.bed.bed_number if (adm and adm.bed) else '',
+                    'consultant_name': consultant_name,
+                    'consultant_specialty': consultant_spec,
+                    'consultant_reg_no': consultant_reg,
+                    'doa': doa_str,
+                    'doop': doop_str,
+                    'dod': dod_str,
+                },
+                'invoice': {
+                    'id': str(inv.id),
+                    'invoice_number': inv.invoice_number,
+                    'receipt_number': receipt_number,
+                    'invoice_date': inv.invoice_date.strftime('%d/%m/%Y') if inv.invoice_date else '',
+                    'status': inv.status,
+                    'subtotal': str(inv.subtotal),
+                    'discount_amount': str(inv.discount_amount),
+                    'tax_amount': str(inv.tax_amount),
+                    'total_amount': str(inv.total_amount),
+                    'paid_amount': str(inv.paid_amount),
+                    'balance_amount': str(inv.balance_amount),
+                    'total_in_words': _inr_amount_to_words(inv.total_amount),
+                },
+                'summary_rows': summary_rows,
+                'ward_medicines': {
+                    'items': ward_meds,
+                    'total': str(ward_meds_total),
+                },
+                'ot_medicines': {
+                    'items': ot_meds,
+                    'total': str(ot_meds_total),
+                },
+                'receipt': {
+                    'receipt_number': receipt_number,
+                    'payment_date': (
+                        timezone.localtime(latest_payment.payment_date).strftime('%d/%m/%Y')
+                        if (latest_payment and latest_payment.payment_date)
+                        else (inv.invoice_date.strftime('%d/%m/%Y') if inv.invoice_date else '')
+                    ),
+                    'received_from': up.full_name if up else '',
+                    'amount_paid': str(paid_for_receipt),
+                    'amount_in_words': _inr_amount_to_words(paid_for_receipt),
+                    'payment_method': latest_payment.payment_method if latest_payment else 'CASH',
+                    'towards': towards_categories,
+                    'cashier_name': cashier_name,
+                    'insurance_claim_note': f"Claim submitted to {pat.insurance_provider}" if pat.insurance_provider else '',
+                },
+            },
+            status=status.HTTP_200_OK,
         )

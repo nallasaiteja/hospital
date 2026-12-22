@@ -942,7 +942,22 @@ class CashierShiftViewSet(viewsets.ModelViewSet):
         shift.total_gateway_collected = gw_coll
         shift.total_refunds = cash_refunds
 
-        counted_cash = Decimal(str(request.data.get('closing_cash_counted', '0.00')))
+        raw_denoms = request.data.get('cash_denominations')
+        valid_notes = [2000, 500, 200, 100, 50, 20, 10, 5, 2, 1]
+        clean_denoms = {}
+        denom_total = Decimal('0.00')
+        if isinstance(raw_denoms, dict) and raw_denoms:
+            for note in valid_notes:
+                cnt = int(raw_denoms.get(str(note), raw_denoms.get(note, 0)) or 0)
+                if cnt < 0:
+                    return Response({'error': f'Denomination count for ₹{note} cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+                clean_denoms[str(note)] = cnt
+                denom_total += Decimal(note) * Decimal(cnt)
+            counted_cash = denom_total
+        else:
+            counted_cash = Decimal(str(request.data.get('closing_cash_counted', '0.00')))
+
+        shift.cash_denominations = clean_denoms
         shift.closing_cash_counted = counted_cash
 
         expected_cash = (shift.opening_cash + shift.total_cash_collected) - cash_refunds

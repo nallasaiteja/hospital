@@ -64,6 +64,7 @@ from .reception_billing_views import (
     ReceptionCollectPaymentView,
     ReceptionEODHandoverView,
     ReceptionGenerateBillView,
+    IPDFinalBillPacketView,
 )
 
 app_name = 'billing_finance'
@@ -123,6 +124,7 @@ urlpatterns = [
     path('reception-desk/collect-payment/', ReceptionCollectPaymentView.as_view(), name='reception-desk-collect-payment'),
     path('reception-desk/generate-bill/', ReceptionGenerateBillView.as_view(), name='reception-desk-generate-bill'),
     path('reception-desk/eod-handover/', ReceptionEODHandoverView.as_view(), name='reception-desk-eod-handover'),
+    path('reception-desk/final-bill-packet/<uuid:invoice_id>/', IPDFinalBillPacketView.as_view(), name='reception-desk-final-bill-packet'),
     path('insurance/dashboard-stats/', InsuranceDashboardStatsView.as_view(), name='insurance-dashboard-stats'),
     path('insurance/receivables/', InsuranceReceivablesView.as_view(), name='insurance-receivables'),
     path('payments/record/', RecordPaymentView.as_view(), name='payment-record'),

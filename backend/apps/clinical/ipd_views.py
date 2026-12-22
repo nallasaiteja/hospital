@@ -343,23 +343,28 @@ class InpatientAdmissionViewSet(viewsets.ModelViewSet):
         Can directly allocate an available bed or initiate in REQUESTED status.
         """
         data = request.data
-        patient_id = data.get('patient_id')
-        admitting_doctor_id = data.get('admitting_doctor_id')
+        patient_id = data.get('patient_id') or data.get('patient')
+        admitting_doctor_id = data.get('admitting_doctor_id') or data.get('admitting_doctor')
         branch_id = data.get('branch_id')
         bed_id = data.get('bed_id')
-        initial_diagnosis = data.get('initial_diagnosis', '')
-        admission_source = data.get('admission_source', 'DIRECT')
-        priority = data.get('priority', 'ROUTINE')
-        requested_ward_type = data.get('requested_ward_type', WardType.GENERAL)
+        initial_diagnosis = (data.get('initial_diagnosis') or '').strip() or 'Initial Clinical Assessment Pending'
+        admission_source = (data.get('admission_source') or 'OPD').strip()
+        priority = (data.get('priority') or 'ROUTINE').strip()
+        requested_ward_type = (data.get('requested_ward_type') or WardType.GENERAL).strip()
         admission_deposit = Decimal(str(data.get('admission_deposit') or '0.00'))
 
         patient = PatientProfile.objects.filter(id=patient_id).first()
         if not patient:
-            return Response({'error': 'Patient not found.'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'error': 'Please register or select a patient first.'}, status=status.HTTP_404_NOT_FOUND)
 
-        doctor = StaffProfile.objects.filter(id=admitting_doctor_id).first()
+        doctor = StaffProfile.objects.filter(id=admitting_doctor_id).first() if admitting_doctor_id else None
         if not doctor:
-            return Response({'error': 'Admitting doctor not found.'}, status=status.HTTP_404_NOT_FOUND)
+            doc_qs = StaffProfile.objects.filter(user_profile__role__name='DOCTOR', user_profile__is_active=True)
+            if patient.hospital_id:
+                doc_qs = doc_qs.filter(hospital_id=patient.hospital_id)
+            doctor = doc_qs.first()
+        if not doctor:
+            return Response({'error': 'No active admitting doctor available in hospital.'}, status=status.HTTP_404_NOT_FOUND)
 
         branch = Branch.objects.filter(id=branch_id).first() or doctor.branch or Branch.objects.first()
 

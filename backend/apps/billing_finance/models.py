@@ -585,6 +585,11 @@ class CashierShift(BaseUUIDModel):
     closed_at = models.DateTimeField(null=True, blank=True)
     opening_cash = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
     closing_cash_counted = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    cash_denominations = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Physical INR note/coin denomination breakdown (2000, 500, 200, 100, 50, 20, 10, 5, 2, 1)",
+    )
     expected_cash = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
     cash_variance = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
     total_cash_collected = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))

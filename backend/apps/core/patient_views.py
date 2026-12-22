@@ -273,8 +273,14 @@ class PatientManagementView(APIView):
         em_phone_raw = (data.get('emergency_contact_phone') or '').strip()
         em_phone_norm = _normalize_phone(em_phone_raw)
         em_relation = (data.get('emergency_contact_relation') or '').strip()
+        govt_id_type = (data.get('govt_id_type') or '').strip().upper()
+        govt_id_raw = (data.get('govt_id_number') or '').strip()
         aadhaar_raw = (data.get('aadhaar_number') or '').strip()
-        norm_aadhaar = _re.sub(r'\D', '', aadhaar_raw)
+        if not govt_id_raw and aadhaar_raw:
+            govt_id_type = govt_id_type or 'AADHAAR'
+            govt_id_raw = aadhaar_raw
+        norm_aadhaar = _re.sub(r'\D', '', govt_id_raw) if govt_id_type == 'AADHAAR' else _re.sub(r'\D', '', aadhaar_raw)
+        norm_govt_id = norm_aadhaar if govt_id_type == 'AADHAAR' else govt_id_raw.upper()
         ref_phone_raw = (data.get('referred_by_phone') or '').strip()
 
         name_re = _re.compile(r"^[A-Za-z]+(?:[ '\-.][A-Za-z]+)*$")
@@ -285,8 +291,8 @@ class PatientManagementView(APIView):
 
         if not first_name or len(first_name) < 2 or not name_re.match(first_name):
             field_errors['first_name'] = 'First name must be at least 2 letters (no numbers or symbols).'
-        if not last_name or len(last_name) < 2 or not name_re.match(last_name):
-            field_errors['last_name'] = 'Last name must be at least 2 letters (no numbers or symbols).'
+        if not last_name or not name_re.match(last_name):
+            field_errors['last_name'] = 'Last name must contain letters only (no numbers or symbols).'
         if not dob_val:
             field_errors['date_of_birth'] = 'Date of birth is required.'
         elif dob_val > datetime.date.today():
@@ -297,8 +303,16 @@ class PatientManagementView(APIView):
             field_errors['gender'] = 'Gender is required.'
         if not blood_group_val:
             field_errors['blood_group'] = 'Blood group is required.'
-        if not aadhaar_re.match(norm_aadhaar) or len(set(norm_aadhaar)) == 1:
-            field_errors['aadhaar_number'] = 'Enter a valid 12-digit Aadhaar number (cannot start with 0 or 1 or repeat a single digit).'
+        # Government ID / Aadhaar is OPTIONAL — validate format ONLY if provided
+        if govt_id_raw:
+            if govt_id_type == 'AADHAAR':
+                if not aadhaar_re.match(norm_aadhaar) or len(set(norm_aadhaar)) == 1:
+                    field_errors['govt_id_number'] = 'Enter a valid 12-digit Aadhaar number (cannot start with 0 or 1 or repeat a single digit).'
+            elif govt_id_type == 'PAN':
+                if not _re.match(r'^[A-Z]{5}\d{4}[A-Z]$', norm_govt_id):
+                    field_errors['govt_id_number'] = 'Enter a valid 10-character PAN number (e.g. ABCDE1234F).'
+            elif len(_re.sub(r'[\s\-]', '', norm_govt_id)) < 4:
+                field_errors['govt_id_number'] = 'Government ID number must be at least 4 characters.'
         if not mobile_re.match(norm_phone) or len(set(norm_phone)) == 1:
             field_errors['phone_number'] = 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.'
         if not address_val or len(address_val) < 5 or not _re.search(r'[A-Za-z]', address_val):
@@ -380,38 +394,44 @@ class PatientManagementView(APIView):
                     status=status.HTTP_409_CONFLICT,
                 )
 
-        # Also prevent duplicate Aadhaar number within the same hospital
-        aadhaar_dup_qs = PatientProfile.objects.select_related('user_profile').exclude(
-            status=PatientStatusEnum.MERGED
-        ).filter(aadhaar_number=norm_aadhaar)
-        if branch.hospital_id:
-            aadhaar_dup_qs = aadhaar_dup_qs.filter(
-                Q(hospital_id=branch.hospital_id) | Q(primary_branch__hospital_id=branch.hospital_id)
+        # Prevent duplicate Government ID / Aadhaar within the same hospital ONLY when provided
+        if norm_govt_id:
+            id_dup_qs = PatientProfile.objects.select_related('user_profile').exclude(
+                status=PatientStatusEnum.MERGED
             )
-        else:
-            aadhaar_dup_qs = aadhaar_dup_qs.filter(primary_branch=branch)
-        existing_aadhaar = aadhaar_dup_qs.first()
-        if existing_aadhaar:
-            existing_name = existing_aadhaar.user_profile.full_name or f"{existing_aadhaar.user_profile.first_name} {existing_aadhaar.user_profile.last_name}".strip()
-            return Response(
-                {
-                    'error': (
-                        f"Duplicate Patient Detected: Aadhaar number {norm_aadhaar[:4]} {norm_aadhaar[4:8]} {norm_aadhaar[8:]} "
-                        f"is already registered to {existing_name} ({existing_aadhaar.medical_record_number})."
-                    ),
-                    'code': 'DUPLICATE_PATIENT_AADHAAR',
-                    'field': 'aadhaar_number',
-                    'field_errors': {
-                        'aadhaar_number': f"Already registered to {existing_name} ({existing_aadhaar.medical_record_number})."
+            if govt_id_type == 'AADHAAR':
+                id_dup_qs = id_dup_qs.filter(Q(aadhaar_number=norm_aadhaar) | Q(govt_id_type='AADHAAR', govt_id_number=norm_aadhaar))
+            else:
+                id_dup_qs = id_dup_qs.filter(govt_id_type=govt_id_type, govt_id_number__iexact=norm_govt_id)
+            if branch.hospital_id:
+                id_dup_qs = id_dup_qs.filter(
+                    Q(hospital_id=branch.hospital_id) | Q(primary_branch__hospital_id=branch.hospital_id)
+                )
+            else:
+                id_dup_qs = id_dup_qs.filter(primary_branch=branch)
+            existing_id = id_dup_qs.first()
+            if existing_id:
+                existing_name = existing_id.user_profile.full_name or f"{existing_id.user_profile.first_name} {existing_id.user_profile.last_name}".strip()
+                id_label = govt_id_type.replace('_', ' ').title() if govt_id_type else 'Government ID'
+                return Response(
+                    {
+                        'error': (
+                            f"Duplicate Patient Detected: {id_label} ({norm_govt_id}) "
+                            f"is already registered to {existing_name} ({existing_id.medical_record_number})."
+                        ),
+                        'code': 'DUPLICATE_PATIENT_GOVT_ID',
+                        'field': 'govt_id_number',
+                        'field_errors': {
+                            'govt_id_number': f"Already registered to {existing_name} ({existing_id.medical_record_number})."
+                        },
+                        'existing_patient': {
+                            'id': str(existing_id.id),
+                            'full_name': existing_name,
+                            'medical_record_number': existing_id.medical_record_number,
+                        },
                     },
-                    'existing_patient': {
-                        'id': str(existing_aadhaar.id),
-                        'full_name': existing_name,
-                        'medical_record_number': existing_aadhaar.medical_record_number,
-                    },
-                },
-                status=status.HTTP_409_CONFLICT,
-            )
+                    status=status.HTTP_409_CONFLICT,
+                )
 
         # Patient role
         patient_role, _ = Role.objects.get_or_create(
@@ -481,7 +501,9 @@ class PatientManagementView(APIView):
             social_history=data.get('social_history', ''),
             insurance_provider=data.get('insurance_provider', ''),
             insurance_policy_number=data.get('insurance_policy_number', ''),
-            aadhaar_number=norm_aadhaar,
+            aadhaar_number=norm_aadhaar if govt_id_type == 'AADHAAR' else '',
+            govt_id_type=govt_id_type if norm_govt_id else '',
+            govt_id_number=norm_govt_id,
             referred_by_doctor=data.get('referred_by_doctor', ''),
             referred_by_phone=data.get('referred_by_phone', ''),
         )
@@ -564,29 +586,37 @@ class PatientDetailView(APIView):
         up = patient.user_profile
 
         # Update UserProfile attributes
-        if 'first_name' in d:
+        if 'first_name' in d and d['first_name']:
             up.first_name = d['first_name']
         if 'last_name' in d:
             up.last_name = d['last_name']
-        if 'phone_number' in d:
+        if 'phone_number' in d and d['phone_number']:
             up.phone_number = d['phone_number']
+        if 'email' in d and d['email']:
+            new_email = str(d['email']).strip().lower()
+            if new_email and not UserProfile.objects.filter(email__iexact=new_email).exclude(id=up.id).exists():
+                up.email = new_email
         up.save()
 
-        # Update PatientProfile attributes
+        # Update PatientProfile attributes (including Govt ID, Medical History, Insurance, Referral)
         fields = [
             'date_of_birth', 'gender', 'blood_group', 'photo_url', 'address', 'city',
             'state', 'postal_code', 'country', 'emergency_contact_name',
             'emergency_contact_phone', 'emergency_contact_relation',
-            'insurance_provider', 'insurance_policy_number', 'referred_by_doctor',
-            'referred_by_phone', 'status'
+            'allergies', 'chronic_conditions', 'past_medical_history',
+            'past_surgical_history', 'family_history', 'social_history',
+            'insurance_provider', 'insurance_policy_number',
+            'aadhaar_number', 'govt_id_type', 'govt_id_number',
+            'referred_by_doctor', 'referred_by_phone', 'status'
         ]
         old_values = {}
         new_values = {}
         for f in fields:
             if f in d:
-                old_values[f] = getattr(patient, f)
+                old_v = getattr(patient, f)
+                old_values[f] = str(old_v) if hasattr(old_v, 'isoformat') else old_v
                 setattr(patient, f, d[f])
-                new_values[f] = d[f]
+                new_values[f] = str(d[f]) if hasattr(d[f], 'isoformat') else d[f]
         patient.save()
 
         # Audit logging

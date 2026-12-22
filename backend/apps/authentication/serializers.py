@@ -204,6 +204,8 @@ class PatientProfileSerializer(serializers.ModelSerializer):
             'insurance_provider',
             'insurance_policy_number',
             'aadhaar_number',
+            'govt_id_type',
+            'govt_id_number',
             'referred_by_doctor',
             'referred_by_phone',
             'consents_count',
@@ -237,6 +239,8 @@ class PatientProfileInitSerializer(serializers.Serializer):
     insurance_provider = serializers.CharField(max_length=150, required=False, allow_blank=True)
     insurance_policy_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
     aadhaar_number = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    govt_id_type = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    govt_id_number = serializers.CharField(max_length=60, required=False, allow_blank=True)
     referred_by_doctor = serializers.CharField(max_length=150, required=False, allow_blank=True)
     referred_by_phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
 
@@ -281,6 +285,8 @@ class PatientRegistrationSerializer(serializers.Serializer):
     insurance_provider = serializers.CharField(max_length=150, required=False, allow_blank=True)
     insurance_policy_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
     aadhaar_number = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    govt_id_type = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    govt_id_number = serializers.CharField(max_length=60, required=False, allow_blank=True)
     referred_by_doctor = serializers.CharField(max_length=150, required=False, allow_blank=True)
     referred_by_phone = serializers.CharField(max_length=25, required=False, allow_blank=True)
     # Optional initial consent
