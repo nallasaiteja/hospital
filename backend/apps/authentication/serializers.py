@@ -214,6 +214,21 @@ class PatientProfileSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
 
+    @staticmethod
+    def _mask_aadhaar(value: str) -> str:
+        digits = ''.join(ch for ch in (value or '') if ch.isdigit())
+        if len(digits) == 12:
+            return f"XXXX-XXXX-{digits[-4:]}"
+        return value or ''
+
+    def to_representation(self, instance):
+        rep = super().to_representation(instance)
+        if rep.get('aadhaar_number'):
+            rep['aadhaar_number'] = self._mask_aadhaar(rep['aadhaar_number'])
+        if rep.get('govt_id_type') == 'AADHAAR' and rep.get('govt_id_number'):
+            rep['govt_id_number'] = self._mask_aadhaar(rep['govt_id_number'])
+        return rep
+
 
 class PatientProfileInitSerializer(serializers.Serializer):
     """

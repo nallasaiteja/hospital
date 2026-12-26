@@ -59,9 +59,22 @@ def custom_exception_handler(exc, context):
             error_code = "FOREIGN_KEY_VIOLATION"
             http_status = status.HTTP_400_BAD_REQUEST
         elif 'not-null constraint' in raw_msg.lower() or 'null value in column' in raw_msg.lower():
-            user_msg = "A required field was missing from your submission."
+            import re
+            col_match = re.search(r'column\s+"([^"]+)"', raw_msg)
+            missing_col = col_match.group(1) if col_match else None
+            if missing_col:
+                pretty_col = missing_col.replace('_id', '').replace('_', ' ')
+                user_msg = f"A required field ('{pretty_col}') was missing from your submission."
+            else:
+                user_msg = "A required field was missing from your submission."
             error_code = "MISSING_REQUIRED_FIELD"
             http_status = status.HTTP_400_BAD_REQUEST
+            return Response({
+                "error": user_msg,
+                "code": error_code,
+                **({"field": missing_col} if missing_col else {}),
+                "success": False
+            }, status=http_status)
         elif 'check constraint' in raw_msg.lower():
             user_msg = "The submitted data violated validation rules (e.g., date range or non-negative amount constraint)."
             error_code = "CONSTRAINT_VIOLATION"

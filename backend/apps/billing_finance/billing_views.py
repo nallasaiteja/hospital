@@ -408,58 +408,92 @@ class CentralBillingViewSet(viewsets.ModelViewSet):
         if not admission:
             return Response({'error': 'Valid Inpatient Admission is required.'}, status=status.HTTP_404_NOT_FOUND)
 
-        is_final = request.data.get('is_final', False)
+        is_final = bool(request.data.get('is_final', False))
         patient = admission.patient
         branch = admission.branch
 
-        inv_num = f"IPD-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
-        invoice = Invoice.objects.create(
-            invoice_number=inv_num,
-            patient=patient,
-            branch=branch,
-            encounter_type='IPD',
-            admission=admission,
-            is_interim=not is_final,
-            is_final=is_final,
-            invoice_date=timezone.now().date(),
-            notes=f"{'Final Discharge Settlement' if is_final else 'Interim Running Bill'} for Admission {admission.admission_number}"
-        )
+        # Reuse existing non-cancelled IPD invoice for this admission so Final Settlement
+        # consolidates all charges instead of spawning a blank ₹0 invoice.
+        invoice = None
+        if admission.invoice and admission.invoice.status != InvoiceStatus.CANCELLED:
+            invoice = admission.invoice
+        else:
+            invoice = (
+                Invoice.objects.filter(admission=admission, encounter_type='IPD')
+                .exclude(status=InvoiceStatus.CANCELLED)
+                .order_by('-created_at')
+                .first()
+            )
 
-        subtotal = Decimal('0.00')
+        if invoice:
+            if is_final:
+                invoice.is_final = True
+                invoice.is_interim = False
+                invoice.notes = f"Final Discharge Settlement for Admission {admission.admission_number}"
+            if invoice.status == InvoiceStatus.DRAFT:
+                invoice.status = InvoiceStatus.ISSUED
+            invoice.save()
+        else:
+            inv_num = f"IPD-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+            invoice = Invoice.objects.create(
+                invoice_number=inv_num,
+                patient=patient,
+                branch=branch,
+                encounter_type='IPD',
+                admission=admission,
+                is_interim=not is_final,
+                is_final=is_final,
+                status=InvoiceStatus.ISSUED,
+                invoice_date=timezone.now().date(),
+                notes=f"{'Final Discharge Settlement' if is_final else 'Interim Running Bill'} for Admission {admission.admission_number}"
+            )
 
-        # 1. Room / Bed Charges
+        if admission.invoice_id != invoice.id:
+            admission.invoice = invoice
+            admission.save(update_fields=['invoice'])
+
+        # 1. Room / Bed Charges — charge ONLY unbilled days (prevents double-charging same day)
         if admission.bed:
-            days = max(1, (timezone.now().date() - admission.admission_date.date()).days)
-            daily_rate = admission.bed.daily_rate
-            bed_ref = f"BED_STAY:{admission.id}:{days}_DAYS"
-            # Check if this bed stay was already billed
-            if not InvoiceItem.objects.filter(source_reference=bed_ref, invoice__status__in=[InvoiceStatus.ISSUED, InvoiceStatus.PAID]).exists():
-                item = InvoiceItem.objects.create(
+            end_date = admission.discharge_date.date() if admission.discharge_date else timezone.now().date()
+            total_days = max(1, (end_date - admission.admission_date.date()).days)
+            already_billed_days = (
+                InvoiceItem.objects.filter(
+                    invoice__admission=admission,
+                    item_type=ChargeItemType.BED_CHARGE,
+                )
+                .exclude(invoice__status=InvoiceStatus.CANCELLED)
+                .aggregate(total=Sum('quantity'))['total']
+                or 0
+            )
+            unbilled_days = max(0, total_days - int(already_billed_days))
+            if unbilled_days > 0:
+                daily_rate = admission.bed.daily_rate
+                bed_ref = f"BED_STAY:{admission.id}:DAYS_{int(already_billed_days) + 1}_TO_{total_days}"
+                InvoiceItem.objects.create(
                     invoice=invoice,
                     item_type=ChargeItemType.BED_CHARGE,
-                    description=f"Inpatient Bed Charges ({admission.bed.ward.name} - Bed {admission.bed.bed_number}) for {days} days",
+                    description=f"Inpatient Bed Charges ({admission.bed.ward.name} - Bed {admission.bed.bed_number}) for {unbilled_days} day(s)",
                     source_reference=bed_ref,
-                    quantity=days,
+                    quantity=unbilled_days,
                     unit_price=daily_rate
                 )
-                subtotal += item.subtotal
 
         # 2. Diagnostic Lab Orders under admission
         unbilled_labs = LabOrder.objects.filter(admission=admission, invoice__isnull=True)
         for lab in unbilled_labs:
             lab_ref = f"LAB_ORDER:{lab.id}"
-            test_price = Decimal('750.00')
-            item = InvoiceItem.objects.create(
-                invoice=invoice,
-                item_type=ChargeItemType.LAB_TEST,
-                description=f"Diagnostic Lab Investigation #{lab.order_number}",
-                source_reference=lab_ref,
-                quantity=1,
-                unit_price=test_price
-            )
-            subtotal += item.subtotal
+            if not InvoiceItem.objects.filter(source_reference=lab_ref).exclude(invoice__status=InvoiceStatus.CANCELLED).exists():
+                test_price = Decimal('750.00')
+                InvoiceItem.objects.create(
+                    invoice=invoice,
+                    item_type=ChargeItemType.LAB_TEST,
+                    description=f"Diagnostic Lab Investigation #{lab.order_number}",
+                    source_reference=lab_ref,
+                    quantity=1,
+                    unit_price=test_price
+                )
             lab.invoice = invoice
-            lab.save()
+            lab.save(update_fields=['invoice'])
 
         # 3. Pharmacy Dispense records under admission
         unbilled_dispenses = DispenseRecord.objects.filter(
@@ -468,31 +502,30 @@ class CentralBillingViewSet(viewsets.ModelViewSet):
         )
         for disp in unbilled_dispenses:
             disp_ref = f"PHARMACY_DISPENSE:{disp.id}"
-            item = InvoiceItem.objects.create(
-                invoice=invoice,
-                item_type=ChargeItemType.PHARMACY,
-                description=f"Inpatient Medication Dispensation #{disp.dispense_number}",
-                source_reference=disp_ref,
-                quantity=1,
-                unit_price=disp.total_amount
-            )
-            subtotal += item.subtotal
+            if not InvoiceItem.objects.filter(source_reference=disp_ref).exclude(invoice__status=InvoiceStatus.CANCELLED).exists():
+                InvoiceItem.objects.create(
+                    invoice=invoice,
+                    item_type=ChargeItemType.PHARMACY,
+                    description=f"Inpatient Medication Dispensation #{disp.dispense_number}",
+                    source_reference=disp_ref,
+                    quantity=1,
+                    unit_price=disp.total_amount
+                )
             disp.invoice = invoice
-            disp.save()
+            disp.save(update_fields=['invoice'])
 
-        invoice.subtotal = subtotal
-        invoice.total_amount = subtotal
-        invoice.balance_amount = subtotal
-        invoice.save()
+        invoice.recalculate_totals()
 
-        # 4. Auto-apply any advance deposit linked to admission
-        advance_deposit = PatientDeposit.objects.filter(
+        # 4. Auto-apply any unallocated advance deposit linked to admission
+        advance_deposits = PatientDeposit.objects.filter(
             patient=patient, admission=admission, available_balance__gt=Decimal('0.00')
-        ).first()
-        if advance_deposit:
+        ).order_by('created_at')
+        staff = get_staff_profile(request.user)
+        for advance_deposit in advance_deposits:
+            if invoice.balance_amount <= Decimal('0.00'):
+                break
             alloc_amt = min(advance_deposit.available_balance, invoice.balance_amount)
             if alloc_amt > Decimal('0.00'):
-                staff = get_staff_profile(request.user)
                 DepositAllocation.objects.create(
                     deposit=advance_deposit,
                     invoice=invoice,

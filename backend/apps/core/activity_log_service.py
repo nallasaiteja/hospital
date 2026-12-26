@@ -82,6 +82,29 @@ class ActivityLogService:
     """
 
     @classmethod
+    def log_action(
+        cls,
+        user=None,
+        action_type: str = 'ACTIVITY',
+        module: str = 'GENERAL',
+        description: str = '',
+        branch=None,
+        entity_type: str = 'Activity',
+        entity_id: str = '',
+        **kwargs,
+    ):
+        """Compatibility wrapper used by clinical/nursing views."""
+        return cls.record(
+            action=action_type,
+            entity_type=entity_type,
+            entity_id=str(entity_id or ''),
+            module=module,
+            user=user,
+            branch=branch,
+            description=description,
+        )
+
+    @classmethod
     def record(
         cls,
         action: str,

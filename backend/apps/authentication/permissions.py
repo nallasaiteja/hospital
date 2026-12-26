@@ -138,6 +138,93 @@ class HasRole(permissions.BasePermission):
         return user_profile.role and user_profile.role.name in self.allowed_roles
 
 
+class CanAccessPatientDemographics(permissions.BasePermission):
+    """
+    NABH DAC.2b / DOM.1a strict RBAC guard for patient demographic records.
+    Denies non-clinical/back-office roles (Inventory, HR, Procurement, Investment,
+    Accountant, Finance Manager) from viewing patient records.
+    Patients may only access their own record (enforced by object/queryset checks).
+    """
+    ALLOWED_ROLES = {
+        RoleEnum.PLATFORM_SUPER_ADMIN,
+        RoleEnum.SUPER_ADMIN,
+        RoleEnum.HOSPITAL_ADMIN,
+        RoleEnum.BRANCH_MANAGER,
+        RoleEnum.MEDICAL_DIRECTOR,
+        RoleEnum.DEPARTMENT_HEAD,
+        RoleEnum.DOCTOR,
+        RoleEnum.NURSE,
+        RoleEnum.RECEPTIONIST,
+        RoleEnum.LAB_TECHNICIAN,
+        RoleEnum.RADIOLOGY_TECHNICIAN,
+        RoleEnum.PHARMACIST,
+        RoleEnum.BILLING_EXECUTIVE,
+        RoleEnum.CASHIER,
+        RoleEnum.INSURANCE_COORDINATOR,
+        RoleEnum.AUDITOR,
+        RoleEnum.PATIENT,
+    }
+    message = "Access denied: your role is not authorized to access patient records."
+
+    def has_permission(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return False
+        if request.user.is_superuser:
+            return True
+        user_profile = resolve_user_profile(request)
+        if not user_profile or not user_profile.is_active or not user_profile.role:
+            return False
+        if user_profile.role.name in self.ALLOWED_ROLES:
+            return True
+        _record_denied_attempt(
+            request,
+            module='PATIENTS',
+            action=request.method,
+            reason=f"Role {user_profile.role.name} denied access to patient demographics.",
+        )
+        return False
+
+
+class CanAccessPatientClinicalRecords(permissions.BasePermission):
+    """
+    NABH DAC.2b / DOM.1a strict RBAC guard for clinical EMR, medical history,
+    prescriptions, lab results, and radiology orders.
+    Restricts access to clinical staff, hospital administrators, and the patient themselves.
+    """
+    ALLOWED_ROLES = {
+        RoleEnum.PLATFORM_SUPER_ADMIN,
+        RoleEnum.SUPER_ADMIN,
+        RoleEnum.HOSPITAL_ADMIN,
+        RoleEnum.MEDICAL_DIRECTOR,
+        RoleEnum.DEPARTMENT_HEAD,
+        RoleEnum.DOCTOR,
+        RoleEnum.NURSE,
+        RoleEnum.LAB_TECHNICIAN,
+        RoleEnum.RADIOLOGY_TECHNICIAN,
+        RoleEnum.PHARMACIST,
+        RoleEnum.PATIENT,
+    }
+    message = "Access denied: your role is not authorized to access clinical medical records."
+
+    def has_permission(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return False
+        if request.user.is_superuser:
+            return True
+        user_profile = resolve_user_profile(request)
+        if not user_profile or not user_profile.is_active or not user_profile.role:
+            return False
+        if user_profile.role.name in self.ALLOWED_ROLES:
+            return True
+        _record_denied_attempt(
+            request,
+            module='CLINICAL_EMR',
+            action=request.method,
+            reason=f"Role {user_profile.role.name} denied access to clinical records.",
+        )
+        return False
+
+
 class IsPlatformSuperAdmin(permissions.BasePermission):
     """
     Allows access ONLY to SaaS Platform Super Administrators (PLATFORM_SUPER_ADMIN).

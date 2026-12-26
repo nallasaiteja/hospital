@@ -18,6 +18,12 @@ from apps.core.complaint_views import (
     PatientComplaintDetailView,
 )
 
+from apps.core.nabh_governance_views import (
+    ClinicalFormTemplateViewSet,
+    HospitalSecurityPolicyView,
+    LoginLockoutCheckView,
+)
+
 app_name = 'core'
 
 urlpatterns = [
@@ -40,4 +46,10 @@ urlpatterns = [
     path('complaints/staff-options/', ComplaintStaffOptionsView.as_view(), name='complaint-staff-options'),
     path('complaints/', PatientComplaintListCreateView.as_view(), name='complaint-list-create'),
     path('complaints/<uuid:pk>/', PatientComplaintDetailView.as_view(), name='complaint-detail'),
+
+    # NABH Core Governance: Clinical Form Templates (AAC.5b) & Security Policies / Lockout (DOM.4a/4b/4c)
+    path('clinical-templates/', ClinicalFormTemplateViewSet.as_view({'get': 'list', 'post': 'create'}), name='clinical-template-list'),
+    path('clinical-templates/<uuid:pk>/', ClinicalFormTemplateViewSet.as_view({'get': 'retrieve', 'patch': 'partial_update', 'put': 'update', 'delete': 'destroy'}), name='clinical-template-detail'),
+    path('security-policy/', HospitalSecurityPolicyView.as_view(), name='hospital-security-policy'),
+    path('auth-lockout/', LoginLockoutCheckView.as_view(), name='login-lockout-check'),
 ]

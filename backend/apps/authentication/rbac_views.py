@@ -907,7 +907,6 @@ class SecurityAuditEventsView(views.APIView):
 
         search = request.query_params.get('search')
         if search:
-            from django.db.models import Q
             qs = qs.filter(Q(actor_email__icontains=search) | Q(target_user_email__icontains=search))
 
         serializer = SecurityAuditEventSerializer(qs[:100], many=True)
@@ -950,10 +949,15 @@ class MFAStatusView(views.APIView):
         claims = getattr(request, 'supabase_claims', {})
         amr = claims.get('amr', [])
         is_mfa_enabled = any(factor.get('method') in ['totp', 'mfa'] for factor in amr) if isinstance(amr, list) else False
+        requester = get_requester_profile(request)
+        role_name = requester.role.name if requester and requester.role else 'STAFF'
 
         return Response({
             'user': request.user.email,
+            'email': request.user.email,
+            'role': role_name,
             'is_mfa_enabled': is_mfa_enabled,
+            'mfa_enforced': is_mfa_enabled,
             'supported_methods': ['TOTP (Authenticator App)', 'SMS / Email OTP'],
             'status': 'ACTIVE' if is_mfa_enabled else 'OPTIONAL',
         }, status=status.HTTP_200_OK)

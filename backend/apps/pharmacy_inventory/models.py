@@ -87,6 +87,12 @@ class Medicine(BaseUUIDModel):
     is_active = models.BooleanField(default=True)
     storage_conditions = models.CharField(max_length=100, default='Store below 25°C in a dry place')
     contraindications = models.TextField(blank=True)
+    # NABH MOM.1a / MOM.2c High-Alert, LASA & Emergency Medication Safety Flags
+    is_high_alert = models.BooleanField(default=False, db_index=True, help_text="ISMP/NABH High-Alert medication requiring double verification")
+    is_lasa = models.BooleanField(default=False, db_index=True, help_text="Look-Alike Sound-Alike (LASA) medication flag")
+    is_emergency_med = models.BooleanField(default=False, db_index=True, help_text="Crash-cart / Emergency medication")
+    high_risk_category = models.CharField(max_length=50, blank=True, help_text="e.g. NARCOTIC, CHEMOTHERAPY, ANTICOAGULANT, INSULIN, ELECTROLYTE")
+    lasa_lookalike_note = models.CharField(max_length=255, blank=True, help_text="Warning note for confusing look-alike/sound-alike drug pairs or strengths")
 
     def save(self, *args, **kwargs):
         if not self.code:
@@ -682,6 +688,13 @@ class DispenseRecord(BaseUUIDModel):
     invoice = models.ForeignKey('billing_finance.Invoice', on_delete=models.SET_NULL, null=True, blank=True, related_name='pharmacy_dispensations')
     is_ipd_issue = models.BooleanField(default=False)
     ward_location = models.CharField(max_length=100, blank=True)
+    # NABH MOM.2c Dual-Pharmacist Verification for High-Alert Medications
+    verified_by_pharmacist = models.ForeignKey(
+        StaffProfile, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='verified_dispensations',
+        help_text="Second pharmacist who verified high-risk/high-alert dispensing"
+    )
+    dual_verification_notes = models.CharField(max_length=255, blank=True)
 
     class Meta:
         db_table = 'hms_dispense_records'
@@ -972,3 +985,73 @@ class AssetMaintenanceLog(BaseUUIDModel):
     class Meta:
         db_table = 'hms_asset_maintenance_logs'
         ordering = ['-service_date']
+
+
+class CrashCartInventory(BaseUUIDModel):
+    """
+    NABH MOM.4a: Emergency Medications & Crash Cart Inventory Tracking by Care Location.
+    """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='crash_cart_items')
+    cart_code = models.CharField(max_length=50, db_index=True, help_text="e.g. CRASH-ICU-01, CRASH-ER-01")
+    location_name = models.CharField(max_length=120, help_text="e.g. Emergency Resuscitation Bay, ICU Ward A")
+    medicine = models.ForeignKey(Medicine, on_delete=models.PROTECT, related_name='crash_cart_entries')
+    batch_number = models.CharField(max_length=80, blank=True)
+    expiry_date = models.DateField(null=True, blank=True)
+    par_quantity = models.PositiveIntegerField(default=10, help_text="Standard required stock level")
+    current_quantity = models.PositiveIntegerField(default=10)
+    seal_number = models.CharField(max_length=60, blank=True)
+    status = models.CharField(max_length=30, default='READY')  # READY, LOW_STOCK, EXPIRED, NEEDS_REPLENISHMENT
+    last_checked_by = models.ForeignKey(StaffProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name='checked_crash_carts')
+    last_checked_at = models.DateTimeField(default=timezone.now)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'hms_crash_cart_inventory'
+        ordering = ['cart_code', 'medicine__brand_name']
+
+    def __str__(self):
+        return f"[{self.cart_code}] {self.medicine.brand_name} ({self.current_quantity}/{self.par_quantity})"
+
+
+class MedicationErrorEventType(models.TextChoices):
+    NEAR_MISS = 'NEAR_MISS', 'Near Miss (Intercepted)'
+    MEDICATION_ERROR = 'MEDICATION_ERROR', 'Medication Error'
+    ADVERSE_DRUG_REACTION = 'ADVERSE_DRUG_REACTION', 'Adverse Drug Reaction (ADR)'
+
+
+class MedicationErrorSeverity(models.TextChoices):
+    MINOR = 'MINOR', 'Minor / No Harm'
+    MODERATE = 'MODERATE', 'Moderate / Temporary Harm'
+    SEVERE = 'SEVERE', 'Severe / Prolonged Hospitalization'
+    SENTINEL = 'SENTINEL', 'Sentinel / Life-Threatening'
+
+
+class MedicationErrorReport(BaseUUIDModel):
+    """
+    NABH MOM.4b: Medication Errors, Near Misses & Adverse Drug Reactions (Pharmacovigilance).
+    """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
+    branch = models.ForeignKey(Branch, on_delete=models.SET_NULL, null=True, blank=True, related_name='medication_error_reports')
+    report_number = models.CharField(max_length=50, unique=True, db_index=True)
+    event_type = models.CharField(max_length=30, choices=MedicationErrorEventType.choices, default=MedicationErrorEventType.MEDICATION_ERROR, db_index=True)
+    severity = models.CharField(max_length=20, choices=MedicationErrorSeverity.choices, default=MedicationErrorSeverity.MODERATE, db_index=True)
+    stage = models.CharField(max_length=30, default='ADMINISTRATION')  # PRESCRIBING, TRANSCRIBING, DISPENSING, ADMINISTRATION, MONITORING
+    patient = models.ForeignKey(PatientProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name='medication_error_reports')
+    medicine = models.ForeignKey(Medicine, on_delete=models.SET_NULL, null=True, blank=True, related_name='error_reports')
+    medicine_name_text = models.CharField(max_length=150, blank=True)
+    prescription = models.ForeignKey(Prescription, on_delete=models.SET_NULL, null=True, blank=True, related_name='error_reports')
+    incident_date = models.DateTimeField(default=timezone.now)
+    description = models.TextField()
+    root_cause = models.TextField(blank=True)
+    corrective_action = models.TextField(blank=True)
+    reported_by = models.ForeignKey(StaffProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name='reported_med_errors')
+    reviewed_by = models.ForeignKey(StaffProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name='reviewed_med_errors')
+    status = models.CharField(max_length=25, default='REPORTED', db_index=True)  # REPORTED, UNDER_REVIEW, CAPA_IMPLEMENTED, CLOSED
+
+    class Meta:
+        db_table = 'hms_medication_error_reports'
+        ordering = ['-incident_date']
+
+    def __str__(self):
+        return f"{self.report_number} ({self.event_type} - {self.severity})"

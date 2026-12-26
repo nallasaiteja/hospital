@@ -212,20 +212,22 @@ def build_fhir_document_bundle(record_type: str, patient_profile, hospital, sour
 
     elif record_type == 'PrescriptionRecord' and source_record is not None:
         # source_record is pharmacy_inventory.Prescription
-        if getattr(source_record, 'doctor', None):
-            prac = _build_practitioner(source_record.doctor)
+        prescriber = getattr(source_record, 'prescribed_by', None) or getattr(source_record, 'doctor', None)
+        if prescriber:
+            prac = _build_practitioner(prescriber)
             entries.append(prac)
             author_ref = {'reference': f"Practitioner/{prac['id']}"}
 
         med_refs = []
         for item in source_record.items.select_related('medicine').all():
-            med_id = f"med-{item.medicine_id}"
+            med_id = f"med-{item.medicine_id or item.id}"
             med_req_id = f"medreq-{item.id}"
+            med_name = item.medicine.name if getattr(item, 'medicine', None) else (getattr(item, 'medicine_name', None) or 'Prescribed Medicine')
             entries.append({
                 'resourceType': 'Medication',
                 'id': med_id,
                 'meta': {'profile': [PROFILE_URLS['Medication']]},
-                'code': {'text': item.medicine.name if item.medicine else 'Prescribed Medicine'},
+                'code': {'text': med_name},
             })
             entries.append({
                 'resourceType': 'MedicationRequest',
@@ -236,7 +238,7 @@ def build_fhir_document_bundle(record_type: str, patient_profile, hospital, sour
                 'medicationReference': {'reference': f"Medication/{med_id}"},
                 'subject': {'reference': f"Patient/{pat_res['id']}"},
                 'authoredOn': source_record.created_at.isoformat(),
-                'dosageInstruction': [{'text': f"{item.dosage} | {item.frequency} | {item.duration}"}],
+                'dosageInstruction': [{'text': f"{getattr(item, 'dosage', '')} | {getattr(item, 'frequency', '')} | {getattr(item, 'duration', '')}"}],
             })
             med_refs.append({'reference': f"MedicationRequest/{med_req_id}"})
         if med_refs:
@@ -249,15 +251,16 @@ def build_fhir_document_bundle(record_type: str, patient_profile, hospital, sour
     elif record_type == 'DiagnosticReportRecord' and source_record is not None:
         # source_record is clinical.DiagnosticReport
         rep_id = str(source_record.id)
+        issued_dt = getattr(source_record, 'released_at', None) or getattr(source_record, 'updated_at', None) or source_record.created_at
         diag_res = {
             'resourceType': 'DiagnosticReport',
             'id': rep_id,
             'meta': {'profile': [PROFILE_URLS['DiagnosticReport']]},
-            'status': 'final' if source_record.status in ('APPROVED', 'RELEASED') else 'preliminary',
-            'code': {'text': source_record.report_title or source_record.report_number},
+            'status': 'final' if getattr(source_record, 'status', '') in ('APPROVED', 'RELEASED', 'VERIFIED', 'FINAL') else 'preliminary',
+            'code': {'text': getattr(source_record, 'report_title', '') or getattr(source_record, 'report_number', '') or 'Diagnostic Report'},
             'subject': {'reference': f"Patient/{pat_res['id']}"},
-            'issued': (source_record.released_at or source_record.created_at).isoformat(),
-            'conclusion': source_record.impression or source_record.findings or '',
+            'issued': issued_dt.isoformat() if issued_dt else timestamp,
+            'conclusion': getattr(source_record, 'impression', '') or getattr(source_record, 'findings', '') or getattr(source_record, 'clinical_notes', '') or '',
         }
         entries.append(diag_res)
         sections.append({
@@ -268,8 +271,9 @@ def build_fhir_document_bundle(record_type: str, patient_profile, hospital, sour
 
     elif record_type == 'DischargeSummaryRecord' and source_record is not None:
         # source_record is clinical.InpatientAdmission
-        if getattr(source_record, 'attending_doctor', None):
-            prac = _build_practitioner(source_record.attending_doctor)
+        doc = getattr(source_record, 'admitting_doctor', None) or getattr(source_record, 'attending_doctor', None)
+        if doc:
+            prac = _build_practitioner(doc)
             entries.append(prac)
             author_ref = {'reference': f"Practitioner/{prac['id']}"}
 
@@ -288,7 +292,12 @@ def build_fhir_document_bundle(record_type: str, patient_profile, hospital, sour
         entries.append(enc_res)
         encounter_ref = {'reference': f"Encounter/{enc_id}"}
 
-        diag_text = getattr(source_record, 'discharge_diagnosis', '') or getattr(source_record, 'provisional_diagnosis', '') or 'Inpatient Care'
+        diag_text = (
+            getattr(source_record, 'discharge_diagnosis', '')
+            or getattr(source_record, 'initial_diagnosis', '')
+            or getattr(source_record, 'provisional_diagnosis', '')
+            or 'Inpatient Care'
+        )
         cond_id = f"cond-ipd-{source_record.id}"
         entries.append({
             'resourceType': 'Condition',
@@ -299,11 +308,25 @@ def build_fhir_document_bundle(record_type: str, patient_profile, hospital, sour
             'subject': {'reference': f"Patient/{pat_res['id']}"},
             'encounter': encounter_ref,
         })
-        sections.append({
+        summary_parts = []
+        if getattr(source_record, 'discharge_condition', ''):
+            summary_parts.append(f"Condition at Discharge: {source_record.discharge_condition}")
+        if getattr(source_record, 'discharge_summary', ''):
+            summary_parts.append(f"Hospital Course & Summary: {source_record.discharge_summary}")
+        if getattr(source_record, 'follow_up_instructions', ''):
+            summary_parts.append(f"Follow-up Instructions: {source_record.follow_up_instructions}")
+        section_obj = {
             'title': 'Discharge Diagnosis & Hospital Course',
             'code': {'coding': [{'system': 'http://snomed.info/sct', 'code': '373942005', 'display': 'Discharge summary'}]},
             'entry': [{'reference': f"Condition/{cond_id}"}],
-        })
+        }
+        if summary_parts:
+            import html as _html
+            section_obj['text'] = {
+                'status': 'generated',
+                'div': '<div xmlns="http://www.w3.org/1999/xhtml">' + '<br/>'.join(_html.escape(p) for p in summary_parts) + '</div>',
+            }
+        sections.append(section_obj)
 
     # Root Composition resource (always first entry in DocumentBundle per NRCeS IG)
     comp_code = COMPOSITION_SNOMED_CODES[record_type]

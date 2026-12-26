@@ -347,20 +347,25 @@ class FHIRBundleGeneratorView(APIView):
         source_record = None
         if record_type == 'OPConsultRecord':
             from apps.clinical.models import Appointment
-            qs = Appointment.objects.filter(hospital=hospital, patient=patient).order_by('-appointment_date')
+            qs = Appointment.objects.filter(patient=patient).order_by('-appointment_date')
             source_record = qs.filter(id=source_id).first() if source_id else qs.first()
         elif record_type == 'PrescriptionRecord':
             from apps.pharmacy_inventory.models import Prescription
-            qs = Prescription.objects.filter(hospital=hospital, patient=patient).order_by('-created_at')
+            qs = Prescription.objects.filter(patient=patient).order_by('-created_at')
             source_record = qs.filter(id=source_id).first() if source_id else qs.first()
         elif record_type == 'DiagnosticReportRecord':
             from apps.clinical.models import DiagnosticReport
-            qs = DiagnosticReport.objects.filter(hospital=hospital, patient=patient).order_by('-created_at')
+            qs = DiagnosticReport.objects.filter(patient=patient).order_by('-created_at')
             source_record = qs.filter(id=source_id).first() if source_id else qs.first()
         elif record_type == 'DischargeSummaryRecord':
             from apps.clinical.models import InpatientAdmission
-            qs = InpatientAdmission.objects.filter(hospital=hospital, patient=patient).order_by('-admission_date')
+            qs = InpatientAdmission.objects.filter(patient=patient).order_by('-admission_date')
             source_record = qs.filter(id=source_id).first() if source_id else qs.first()
+            if not source_record:
+                return Response(
+                    {'error': 'No inpatient admission or discharge summary exists for this patient.'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
         else:
             return Response({'error': f'Unsupported record_type: {record_type}'}, status=status.HTTP_400_BAD_REQUEST)
 

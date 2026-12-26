@@ -9,7 +9,7 @@ from django.utils import timezone
 from rest_framework import status, views, viewsets
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from apps.authentication.permissions import IsStaffMember
+from apps.authentication.permissions import IsStaffMember, CanAccessPatientClinicalRecords
 from apps.authentication.models import RoleEnum, PatientProfile, StaffProfile, UserProfile
 from apps.authentication.utils import get_staff_profile, get_patient_profile, get_user_profile
 from apps.core.models import Branch, Department, AuditLog
@@ -598,6 +598,12 @@ class LabResultEntryView(views.APIView):
         if not item:
             return Response({'error': 'Lab test item not found.'}, status=status.HTTP_404_NOT_FOUND)
 
+        if item.status == LabItemStatus.RELEASED or item.lab_order.status == LabOrderStatus.RELEASED:
+            return Response(
+                {'error': 'Finalized and released laboratory reports are locked and cannot be edited. An authorized Pathologist/Doctor must issue a formal amended report.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         data = request.data
         result_value = data.get('result_value', '').strip()
         result_notes = data.get('result_notes', '')
@@ -730,20 +736,31 @@ class LabReportApprovalView(views.APIView):
 
         staff = get_staff_profile(request.user)
 
-        # Permission check: Approver must be Doctor, Pathologist/Lab Technician, Medical Director, or Admin
-        allowed_roles = [RoleEnum.DOCTOR, RoleEnum.MEDICAL_DIRECTOR, RoleEnum.HOSPITAL_ADMIN, RoleEnum.SUPER_ADMIN, RoleEnum.LAB_TECHNICIAN, 'PATHOLOGIST']
+        # Permission check (NABH AAC.3g): Approver must be an authorized Pathologist/Doctor, HOD, Medical Director, or Admin.
+        # Lab Technicians cannot self-approve diagnostic reports.
+        allowed_roles = [
+            RoleEnum.DOCTOR,
+            RoleEnum.DEPARTMENT_HEAD,
+            RoleEnum.MEDICAL_DIRECTOR,
+            RoleEnum.HOSPITAL_ADMIN,
+            RoleEnum.SUPER_ADMIN,
+            RoleEnum.PLATFORM_SUPER_ADMIN,
+            'PATHOLOGIST',
+        ]
         user_prof = get_user_profile(request.user)
         user_role = user_prof.role.name if (user_prof and user_prof.role) else (staff.user_profile.role.name if (staff and staff.user_profile and staff.user_profile.role) else '')
         if user_role not in allowed_roles:
-            return Response({'error': 'Only authorized Pathologists, Medical Directors, or Hospital Admins can approve diagnostic reports.'}, status=status.HTTP_403_FORBIDDEN)
+            return Response(
+                {'error': 'Only authorized Pathologists, Doctors, Department Heads, Medical Directors, or Hospital Admins can approve laboratory reports. Lab technicians cannot self-approve results.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
-        # Separation of Duties check: prevent approver from approving results they personally entered
-        separation_required = request.data.get('enforce_separation_of_duties', True)
-        if separation_required and user_role != RoleEnum.SUPER_ADMIN:
+        # Mandatory Separation of Duties check (cannot be bypassed by client payload)
+        if user_role not in (RoleEnum.SUPER_ADMIN, RoleEnum.PLATFORM_SUPER_ADMIN):
             for item in order.items.all():
-                if item.entered_by and item.entered_by == staff:
+                if item.entered_by and staff and item.entered_by == staff:
                     return Response({
-                        'error': 'Separation of duties violation: You entered the test results and cannot approve your own work. A separate pathologist must review and approve.'
+                        'error': 'Separation of duties violation: You entered the test results and cannot approve your own work. A separate pathologist or authorized physician must review and approve.'
                     }, status=status.HTTP_403_FORBIDDEN)
 
         # Approve all items
@@ -816,8 +833,29 @@ class LabReportReleaseView(views.APIView):
         if not order:
             return Response({'error': 'Lab order not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        if order.status not in [LabOrderStatus.APPROVED, LabOrderStatus.AWAITING_APPROVAL]:
-            return Response({'error': 'Only approved diagnostic reports can be released.'}, status=status.HTTP_400_BAD_REQUEST)
+        staff = get_staff_profile(request.user)
+        user_prof = get_user_profile(request.user)
+        user_role = user_prof.role.name if (user_prof and user_prof.role) else (staff.user_profile.role.name if (staff and staff.user_profile and staff.user_profile.role) else '')
+        allowed_release_roles = [
+            RoleEnum.DOCTOR,
+            RoleEnum.DEPARTMENT_HEAD,
+            RoleEnum.MEDICAL_DIRECTOR,
+            RoleEnum.HOSPITAL_ADMIN,
+            RoleEnum.SUPER_ADMIN,
+            RoleEnum.PLATFORM_SUPER_ADMIN,
+            'PATHOLOGIST',
+        ]
+        if user_role not in allowed_release_roles:
+            return Response(
+                {'error': 'Only an authorized Pathologist, Doctor, Department Head, Medical Director, or Hospital Admin can release a laboratory report.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if order.status != LabOrderStatus.APPROVED:
+            return Response(
+                {'error': 'Only pathologist-approved diagnostic reports can be released. Please complete Pathologist Approval first.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         report = DiagnosticReport.objects.filter(lab_order=order).first()
         if not report:
@@ -914,8 +952,14 @@ class LabReportAmendmentView(views.APIView):
                 item_updates = []
 
         staff = get_staff_profile(request.user)
+        role_name = staff.user_profile.role.name if (staff and getattr(staff, 'user_profile', None) and getattr(staff.user_profile, 'role', None)) else ''
+        if not request.user.is_superuser and role_name not in {'DOCTOR', 'DEPARTMENT_HEAD', 'MEDICAL_DIRECTOR', 'HOSPITAL_ADMIN', 'SUPER_ADMIN', 'PLATFORM_SUPER_ADMIN'}:
+            return Response(
+                {'error': 'Only an authorized Pathologist, Doctor, HOD, or Medical Director may amend and sign a finalized laboratory report.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
-        # Update items with new values and preserve prior values
+        # Update items with new values, preserve prior values, and re-evaluate normal/critical flags
         for upd in item_updates:
             if isinstance(upd, str):
                 try:
@@ -925,15 +969,62 @@ class LabReportAmendmentView(views.APIView):
                     continue
             if not isinstance(upd, dict):
                 continue
-            item = LabOrderItem.objects.filter(id=upd.get('item_id'), lab_order=order).first()
+            item = LabOrderItem.objects.select_related('test').filter(id=upd.get('item_id'), lab_order=order).first()
             if item:
+                new_val_str = str(upd.get('new_value', item.result_value)).strip()
                 item.previous_result_value = item.result_value
-                item.result_value = upd.get('new_value', item.result_value)
+                item.result_value = new_val_str
                 item.correction_reason = reason
                 item.status = LabItemStatus.AMENDED
                 item.validated_by = staff
                 item.validated_at = timezone.now()
+
+                # Recalculate abnormal & critical flags against reference ranges
+                test = item.test
+                is_abnormal = False
+                is_critical = False
+                abnormal_flag = 'NORMAL'
+                try:
+                    val_num = Decimal(new_val_str.replace(',', ''))
+                    if test.normal_min is not None and val_num < test.normal_min:
+                        is_abnormal = True
+                        abnormal_flag = 'LOW'
+                    elif test.normal_max is not None and val_num > test.normal_max:
+                        is_abnormal = True
+                        abnormal_flag = 'HIGH'
+                    if test.critical_low is not None and val_num < test.critical_low:
+                        is_critical = True
+                        is_abnormal = True
+                        abnormal_flag = 'CRITICAL_LOW'
+                    elif test.critical_high is not None and val_num > test.critical_high:
+                        is_critical = True
+                        is_abnormal = True
+                        abnormal_flag = 'CRITICAL_HIGH'
+                except (ValueError, ArithmeticError):
+                    upper_val = new_val_str.upper()
+                    if any(term in upper_val for term in ['POSITIVE', 'REACTIVE', 'ABNORMAL', 'DETECTED']):
+                        is_abnormal = True
+                        abnormal_flag = 'POSITIVE'
+                    if any(term in upper_val for term in ['CRITICAL', 'PANIC', 'MALIGNANT']):
+                        is_critical = True
+                        is_abnormal = True
+                        abnormal_flag = 'CRITICAL_POSITIVE'
+
+                item.is_abnormal = is_abnormal
+                item.is_critical = is_critical
+                item.abnormal_flag = abnormal_flag
                 item.save()
+
+                if is_critical:
+                    CriticalAlertNotification.objects.create(
+                        lab_order_item=item,
+                        patient=order.patient,
+                        test_name=test.name,
+                        critical_value=f"{new_val_str} {test.unit_of_measurement or ''}".strip(),
+                        recipient_doctor=order.doctor,
+                        channel='IN_APP',
+                        delivery_status='DELIVERED_IN_APP',
+                    )
 
         # Fetch latest report and create amended version
         latest_report = DiagnosticReport.objects.filter(lab_order=order).order_by('-version').first()
@@ -948,7 +1039,7 @@ class LabReportAmendmentView(views.APIView):
             branch=order.branch,
             version=new_version,
             status=DiagnosticReportStatus.AMENDED,
-            prepared_by=staff,
+            prepared_by=(latest_report.prepared_by if latest_report and latest_report.prepared_by else staff),
             approved_by=staff,
             approved_at=timezone.now(),
             released_at=timezone.now(),
@@ -1082,7 +1173,7 @@ class RadiologyWorkflowViewSet(viewsets.ModelViewSet):
     Technician Procedure Completion, and Radiologist Diagnostic Reporting.
     """
     serializer_class = RadiologyOrderSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientClinicalRecords]
 
     def get_queryset(self):
         user = self.request.user
@@ -1125,9 +1216,79 @@ class RadiologyWorkflowViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         data = request.data
-        patient = PatientProfile.objects.filter(id=data['patient_id']).first()
+        patient = PatientProfile.objects.filter(id=data.get('patient_id')).first()
+        if not patient:
+            return Response({'error': 'Patient not found.'}, status=status.HTTP_404_NOT_FOUND)
         doctor = StaffProfile.objects.filter(id=data.get('doctor_id')).first() or get_staff_profile(request.user)
         branch = Branch.objects.filter(id=data.get('branch_id')).first() or doctor.branch
+
+        modality = str(data.get('modality', 'X_RAY')).upper()
+        study_name = str(data.get('study_name') or '').strip()
+        clinical_indication = str(data.get('clinical_indication') or '').strip()
+
+        # NABH AAC.4l: Radiology Contraindication Screening (Pregnancy, Pacemaker/Implant, Contrast Allergy, Gender)
+        history_tokens = " ".join([
+            " ".join(str(x) for x in (patient.chronic_conditions or [])),
+            " ".join(str(x) for x in (patient.past_medical_history or [])),
+            " ".join(str(x) for x in (patient.past_surgical_history or [])),
+            " ".join(str(x) for x in (patient.allergies or [])),
+            clinical_indication,
+        ]).lower()
+        study_lower = study_name.lower()
+        contraindications = []
+
+        is_pregnant = bool(data.get('is_pregnant')) or any(k in history_tokens for k in ['pregnan', 'antenatal', 'gravid', 'gestation', 'trimester'])
+        if is_pregnant and modality in {'X_RAY', 'CT_SCAN', 'PET_CT', 'MAMMOGRAPHY', 'DEXA'}:
+            contraindications.append({
+                'type': 'PREGNANCY_RADIATION',
+                'severity': 'CRITICAL',
+                'message': f"CONTRAINDICATION: {modality} ({study_name}) uses ionizing radiation and is contraindicated during pregnancy. Consider Ultrasound or non-contrast MRI.",
+            })
+
+        has_pacemaker_or_implant = any(k in history_tokens for k in ['pacemaker', 'icd', 'defibrillator', 'cochlear implant', 'metallic implant', 'aneurysm clip'])
+        if has_pacemaker_or_implant and modality in {'MRI', 'X_RAY'}:
+            contraindications.append({
+                'type': 'PACEMAKER_OR_IMPLANT',
+                'severity': 'CRITICAL' if modality == 'MRI' else 'HIGH',
+                'message': f"CONTRAINDICATION: Patient history indicates cardiac pacemaker or metallic implant — {modality} ({study_name}) requires device-safety clearance or alternative imaging.",
+            })
+
+        has_contrast_allergy = any(k in history_tokens for k in ['contrast', 'iodine', 'gadolinium'])
+        if has_contrast_allergy and ('contrast' in study_lower or 'cect' in study_lower or 'angio' in study_lower):
+            contraindications.append({
+                'type': 'CONTRAST_ALLERGY',
+                'severity': 'CRITICAL',
+                'message': f"CONTRAINDICATION: Patient has documented contrast/iodine allergy — contrast study '{study_name}' carries anaphylaxis risk.",
+            })
+
+        if patient.gender == 'MALE' and any(k in study_lower for k in ['obstetric', 'pregnancy', 'uterus', 'ovary', 'mammogram', 'mammography', 'pelvis obstetric']):
+            contraindications.append({
+                'type': 'GENDER_MISMATCH',
+                'severity': 'HIGH',
+                'message': f"CONTRAINDICATION: Study '{study_name}' is female-specific but patient gender is recorded as MALE.",
+            })
+        elif patient.gender == 'FEMALE' and any(k in study_lower for k in ['prostate', 'scrotal', 'testicular']):
+            contraindications.append({
+                'type': 'GENDER_MISMATCH',
+                'severity': 'HIGH',
+                'message': f"CONTRAINDICATION: Study '{study_name}' is male-specific but patient gender is recorded as FEMALE.",
+            })
+
+        override_contra = bool(data.get('override_contraindication', False))
+        override_reason = str(data.get('override_reason') or '').strip()
+        if contraindications and not (override_contra and override_reason):
+            return Response(
+                {
+                    'error': contraindications[0]['message'],
+                    'code': 'RADIOLOGY_CONTRAINDICATION_ALERT',
+                    'contraindications': contraindications,
+                    'requires_override_reason': True,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        if contraindications and override_contra:
+            clinical_indication = f"{clinical_indication}\n[CONTRAINDICATION OVERRIDE BY DR]: {override_reason}".strip()
 
         order_number = f"RAD-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
         accession_number = f"ACC-{uuid.uuid4().hex[:8].upper()}"
@@ -1141,7 +1302,6 @@ class RadiologyWorkflowViewSet(viewsets.ModelViewSet):
             'PET_CT': Decimal('18000.00'),
             'DEXA': Decimal('2500.00')
         }
-        modality = data.get('modality', 'X_RAY')
         captured_rate = standard_rates.get(modality, Decimal('1200.00'))
 
         order = RadiologyOrder.objects.create(
@@ -1152,8 +1312,8 @@ class RadiologyWorkflowViewSet(viewsets.ModelViewSet):
             branch=branch,
             encounter_type=data.get('encounter_type', DiagnosticEncounterType.OPD),
             modality=modality,
-            study_name=data['study_name'],
-            clinical_indication=data.get('clinical_indication', ''),
+            study_name=study_name,
+            clinical_indication=clinical_indication,
             priority=data.get('priority', 'ROUTINE'),
             status=RadiologyStatus.REQUESTED,
             captured_rate=captured_rate
@@ -1249,7 +1409,28 @@ class RadiologyReportActionView(views.APIView):
 
         data = request.data
         staff = get_staff_profile(request.user)
-        action = data.get('action', 'APPROVE')  # DRAFT or APPROVE
+        action = str(data.get('action', 'APPROVE')).upper()  # DRAFT, APPROVE, or AMEND
+        role_name = staff.user_profile.role.name if (staff and getattr(staff, 'user_profile', None) and getattr(staff.user_profile, 'role', None)) else ''
+        signing_roles = {'DOCTOR', 'DEPARTMENT_HEAD', 'MEDICAL_DIRECTOR', 'HOSPITAL_ADMIN', 'SUPER_ADMIN', 'PLATFORM_SUPER_ADMIN'}
+
+        if action in {'APPROVE', 'AMEND'} and not request.user.is_superuser and role_name not in signing_roles:
+            return Response(
+                {'error': 'Only an authorized Radiologist/Doctor, HOD, or Medical Director can sign, release, or amend a radiology report.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if (order.is_released or order.status == RadiologyStatus.RELEASED) and action != 'AMEND':
+            return Response(
+                {'error': 'Finalized radiology reports are locked and non-editable. Submit action="AMEND" with an amendment_reason to issue a versioned addendum.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        amendment_reason = str(data.get('amendment_reason') or '').strip()
+        if action == 'AMEND' and not amendment_reason:
+            return Response(
+                {'error': 'An amendment_reason is strictly required when amending a finalized radiology report.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         order.radiologist = staff
         order.technique = data.get('technique', order.technique)
@@ -1265,32 +1446,41 @@ class RadiologyReportActionView(views.APIView):
             order.save()
             msg = 'Radiology report draft saved.'
         else:
+            latest_report = DiagnosticReport.objects.filter(radiology_order=order).order_by('-version').first()
+            is_amendment = (action == 'AMEND')
+            new_version = (latest_report.version + 1) if (is_amendment and latest_report) else 1
+
             order.status = RadiologyStatus.RELEASED
             order.approved_by = staff
             order.approved_at = timezone.now()
             order.reported_at = timezone.now()
             order.is_released = True
             order.save()
-            msg = 'Radiology diagnostic report approved and released.'
+            msg = (
+                f'Amended radiology diagnostic report (v{new_version}) issued and flagged.'
+                if is_amendment else 'Radiology diagnostic report approved and released.'
+            )
 
-            # Create DiagnosticReport record
-            report_num = f"REP-RAD-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+            # Create versioned DiagnosticReport record
+            report_num = f"REP-RAD-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}" + (f"-v{new_version}" if is_amendment else "")
             DiagnosticReport.objects.create(
                 report_number=report_num,
                 report_type='RADIOLOGY',
                 radiology_order=order,
                 patient=order.patient,
                 branch=order.branch,
-                version=1,
-                status=DiagnosticReportStatus.RELEASED,
-                prepared_by=staff,
+                version=new_version,
+                status=DiagnosticReportStatus.AMENDED if is_amendment else DiagnosticReportStatus.RELEASED,
+                prepared_by=(latest_report.prepared_by if (is_amendment and latest_report and latest_report.prepared_by) else staff),
                 approved_by=staff,
                 approved_at=timezone.now(),
                 released_at=timezone.now(),
                 is_released=True,
-                summary_findings=order.impression,
+                original_report=latest_report if is_amendment else None,
+                amendment_notes=amendment_reason if is_amendment else '',
+                summary_findings=(f"AMENDED REPORT (v{new_version}): {order.impression}" if is_amendment else order.impression),
                 clinical_comments=order.findings,
-                digital_signature_hash=hashlib.sha256(f"{order.order_number}:{report_num}".encode()).hexdigest()
+                digital_signature_hash=hashlib.sha256(f"{order.order_number}:{report_num}:v{new_version}".encode()).hexdigest()
             )
 
             # Trigger critical alert if flagged

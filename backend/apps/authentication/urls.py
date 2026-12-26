@@ -40,6 +40,7 @@ urlpatterns = [
     path('staff/', StaffDirectoryView.as_view(), name='staff-directory'),
     path('password-recovery/', PasswordRecoveryView.as_view(), name='password-recovery'),
     path('mfa/', MFAStatusView.as_view(), name='mfa-status'),
+    path('mfa-status/', MFAStatusView.as_view(), name='mfa-status-alias'),
 
     # User & Permission Administration
     path('users/', UserManagementListView.as_view(), name='user-list'),

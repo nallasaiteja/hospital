@@ -259,3 +259,75 @@ class PatientComplaint(BaseUUIDModel):
 
     def __str__(self):
         return f"[{self.complaint_number}] {self.subject} ({self.status})"
+
+
+class ClinicalFormTemplate(BaseUUIDModel):
+    """
+    NABH AAC.1a / AAC.5b: Configurable templates for Patient Registration, Admission,
+    Discharge Summary, Progress Notes, and Consent Forms with mandatory/optional field flags.
+    """
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, null=True, blank=True, related_name='clinical_templates')
+    template_type = models.CharField(
+        max_length=40,
+        db_index=True,
+        help_text="PATIENT_REGISTRATION, ADMISSION_FORM, DISCHARGE_SUMMARY, PROGRESS_NOTE, CONSENT_FORM"
+    )
+    name = models.CharField(max_length=150)
+    description = models.TextField(blank=True)
+    fields_config = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="List of {key, label, field_type, mandatory, editable, options}"
+    )
+    is_active = models.BooleanField(default=True)
+    is_default = models.BooleanField(default=False)
+    updated_by_email = models.EmailField(blank=True)
+
+    class Meta:
+        db_table = 'hms_clinical_form_templates'
+        ordering = ['template_type', 'name']
+
+    def __str__(self):
+        return f"[{self.template_type}] {self.name}"
+
+
+class HospitalSecurityPolicy(BaseUUIDModel):
+    """
+    NABH DOM.4a / DOM.4b / DOM.4c: Configurable Password Policy, Auto Screen Lock,
+    and Failed-Login User Account Lockout settings per hospital.
+    """
+    hospital = models.OneToOneField(Hospital, on_delete=models.CASCADE, related_name='security_policy')
+    min_password_length = models.PositiveSmallIntegerField(default=8)
+    require_uppercase = models.BooleanField(default=True)
+    require_number = models.BooleanField(default=True)
+    require_special_char = models.BooleanField(default=True)
+    password_expiry_days = models.PositiveSmallIntegerField(default=90)
+    auto_screen_lock_enabled = models.BooleanField(default=True)
+    auto_screen_lock_minutes = models.PositiveSmallIntegerField(default=15)
+    lockout_enabled = models.BooleanField(default=True)
+    max_failed_login_attempts = models.PositiveSmallIntegerField(default=5)
+    lockout_duration_minutes = models.PositiveSmallIntegerField(default=30)
+    updated_by_email = models.EmailField(blank=True)
+
+    class Meta:
+        db_table = 'hms_hospital_security_policies'
+
+    def __str__(self):
+        return f"SecurityPolicy({self.hospital.name})"
+
+
+class LoginAttemptTracker(BaseUUIDModel):
+    """
+    NABH DOM.4c: Tracks failed login attempts per email/account and enforces timed lockouts.
+    """
+    email = models.EmailField(unique=True, db_index=True)
+    failed_attempts = models.PositiveSmallIntegerField(default=0)
+    last_failed_at = models.DateTimeField(null=True, blank=True)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    last_ip = models.GenericIPAddressField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'hms_login_attempt_trackers'
+
+    def __str__(self):
+        return f"LoginAttempt({self.email}, fails={self.failed_attempts})"

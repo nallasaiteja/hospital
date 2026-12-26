@@ -1125,6 +1125,16 @@ class OperationTheatreBookingViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='cancel')
     def cancel_booking(self, request, pk=None):
         booking = self.get_object()
+        if booking.status == 'COMPLETED':
+            return Response(
+                {'error': 'Completed surgeries cannot be cancelled.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if booking.status == 'CANCELLED':
+            return Response(
+                {'error': 'This surgery booking is already cancelled.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         booking.status = 'CANCELLED'
         booking.cancellation_reason = request.data.get('cancellation_reason', 'Cancelled by clinical team')
         booking.save()

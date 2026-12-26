@@ -11,6 +11,10 @@ from rest_framework.permissions import IsAuthenticated
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from apps.core.models import Branch, Department, AuditLog
+from apps.authentication.permissions import (
+    CanAccessPatientDemographics,
+    CanAccessPatientClinicalRecords,
+)
 from apps.authentication.models import (
     Role,
     RoleEnum,
@@ -78,7 +82,7 @@ class PatientDashboardStatsView(APIView):
     Returns persistent database statistics for the Patient Management Dashboard.
     Calculated strictly from persistent database records.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientDemographics]
 
     @extend_schema(summary="Patient Management Dashboard Stats")
     def get(self, request):
@@ -139,7 +143,7 @@ class PatientManagementView(APIView):
     Lists registered patients with search, filtering, and pagination.
     Also handles staff-initiated patient registration with unique MRN generation.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientDemographics]
 
     def get(self, request):
         user_prof = get_current_user_profile(request)
@@ -212,7 +216,7 @@ class PatientManagementView(APIView):
         # Pagination
         try:
             page = max(1, int(request.query_params.get('page', 1)))
-            page_size = min(100, max(1, int(request.query_params.get('page_size', 10))))
+            page_size = min(500, max(1, int(request.query_params.get('page_size', 100))))
         except (ValueError, TypeError):
             page, page_size = 1, 10
 
@@ -483,29 +487,29 @@ class PatientManagementView(APIView):
             status=PatientStatusEnum.ACTIVE,
             date_of_birth=dob_val,
             gender=gender_val or GenderEnum.OTHER,
-            blood_group=blood_group_val,
-            photo_url=data.get('photo_url', ''),
-            address=address_val,
-            city=city_val,
-            state=state_val,
-            postal_code=postal_val,
-            country=data.get('country', 'India'),
-            emergency_contact_name=em_name,
-            emergency_contact_phone=em_phone_norm,
-            emergency_contact_relation=em_relation,
-            allergies=data.get('allergies', []),
-            chronic_conditions=data.get('chronic_conditions', []),
-            past_medical_history=data.get('past_medical_history', []),
-            past_surgical_history=data.get('past_surgical_history', []),
-            family_history=data.get('family_history', ''),
-            social_history=data.get('social_history', ''),
-            insurance_provider=data.get('insurance_provider', ''),
-            insurance_policy_number=data.get('insurance_policy_number', ''),
+            blood_group=blood_group_val or '',
+            photo_url=(data.get('photo_url') or '').strip(),
+            address=address_val or '',
+            city=city_val or '',
+            state=state_val or '',
+            postal_code=postal_val or '',
+            country=(data.get('country') or 'India').strip() or 'India',
+            emergency_contact_name=em_name or '',
+            emergency_contact_phone=em_phone_norm or '',
+            emergency_contact_relation=em_relation or '',
+            allergies=data.get('allergies') if isinstance(data.get('allergies'), list) else [],
+            chronic_conditions=data.get('chronic_conditions') if isinstance(data.get('chronic_conditions'), list) else [],
+            past_medical_history=data.get('past_medical_history') if isinstance(data.get('past_medical_history'), list) else [],
+            past_surgical_history=data.get('past_surgical_history') if isinstance(data.get('past_surgical_history'), list) else [],
+            family_history=(data.get('family_history') or '').strip(),
+            social_history=(data.get('social_history') or '').strip(),
+            insurance_provider=(data.get('insurance_provider') or '').strip(),
+            insurance_policy_number=(data.get('insurance_policy_number') or '').strip(),
             aadhaar_number=norm_aadhaar if govt_id_type == 'AADHAAR' else '',
             govt_id_type=govt_id_type if norm_govt_id else '',
-            govt_id_number=norm_govt_id,
-            referred_by_doctor=data.get('referred_by_doctor', ''),
-            referred_by_phone=data.get('referred_by_phone', ''),
+            govt_id_number=norm_govt_id or '',
+            referred_by_doctor=(data.get('referred_by_doctor') or '').strip(),
+            referred_by_phone=(data.get('referred_by_phone') or '').strip(),
         )
 
         # Create initial consent if provided
@@ -522,6 +526,7 @@ class PatientManagementView(APIView):
 
         # Audit Log
         actor_id = user_prof.supabase_user_id if user_prof else None
+        req_ip = (request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip() or request.META.get('REMOTE_ADDR'))
         AuditLog.objects.create(
             actor_user_id=actor_id,
             actor_email=user_prof.email if user_prof else request.user.email,
@@ -529,7 +534,8 @@ class PatientManagementView(APIView):
             entity_type='PatientProfile',
             entity_id=str(patient.id),
             branch=branch,
-            new_values={'mrn': mrn, 'name': f"{data['first_name']} {data.get('last_name', '')}".strip()},
+            ip_address=req_ip or None,
+            new_values={'mrn': mrn, 'name': f"{first_name} {last_name}".strip()},
         )
 
         return Response(PatientProfileSerializer(patient).data, status=status.HTTP_201_CREATED)
@@ -539,7 +545,7 @@ class PatientDetailView(APIView):
     """
     Retrieves or updates a single patient profile record.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientDemographics]
 
     def get_patient(self, pk, user_prof):
         try:
@@ -655,7 +661,7 @@ class PatientFullEMRView(APIView):
     15. Clinical Notes & Progress Logs
     16. Audit Log History
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientClinicalRecords]
 
     def get(self, request, pk):
         user_prof = get_current_user_profile(request)
@@ -759,10 +765,10 @@ class PatientFullEMRView(APIView):
                 'admission_number': adm.admission_number,
                 'admission_date': adm.admission_date.isoformat(),
                 'discharge_date': adm.discharge_date.isoformat() if adm.discharge_date else None,
-                'ward_name': adm.bed.ward.name,
-                'ward_type': adm.bed.ward.get_ward_type_display(),
-                'bed_number': adm.bed.bed_number,
-                'admitting_doctor': f"Dr. {adm.admitting_doctor.user_profile.full_name}",
+                'ward_name': adm.bed.ward.name if adm.bed else '—',
+                'ward_type': adm.bed.ward.get_ward_type_display() if adm.bed else '—',
+                'bed_number': adm.bed.bed_number if adm.bed else '—',
+                'admitting_doctor': f"Dr. {adm.admitting_doctor.user_profile.full_name}" if adm.admitting_doctor else 'Attending Physician',
                 'initial_diagnosis': adm.initial_diagnosis,
                 'status': adm.status,
                 'discharge_condition': adm.discharge_condition,
@@ -775,15 +781,19 @@ class PatientFullEMRView(APIView):
                     'type': 'IPD_ADMISSION_DIAGNOSIS',
                     'date': adm.admission_date.strftime('%Y-%m-%d'),
                     'diagnosis': adm.initial_diagnosis,
-                    'doctor_name': f"Dr. {adm.admitting_doctor.user_profile.full_name}",
-                    'treatment_plan': f"Inpatient management in {adm.bed.ward.name}",
+                    'doctor_name': f"Dr. {adm.admitting_doctor.user_profile.full_name}" if adm.admitting_doctor else 'Attending Physician',
+                    'treatment_plan': f"Inpatient management in {adm.bed.ward.name if adm.bed else 'IPD'}",
                 })
 
             for pn in adm.progress_notes.all():
+                rec_name = 'Clinical Staff'
+                if pn.recorded_by:
+                    emp_id = pn.recorded_by.employee_id or ''
+                    rec_name = f"Dr. {pn.recorded_by.user_profile.full_name}" if 'DOC' in emp_id else f"Nurse {pn.recorded_by.user_profile.full_name}"
                 clinical_notes_data.append({
                     'type': 'IPD_PROGRESS_NOTE',
                     'recorded_at': pn.recorded_at.isoformat(),
-                    'recorded_by': f"Dr. {pn.recorded_by.user_profile.full_name}" if 'DOC' in pn.recorded_by.employee_id else f"Nurse {pn.recorded_by.user_profile.full_name}",
+                    'recorded_by': rec_name,
                     'clinical_notes': pn.clinical_notes,
                     'vitals': pn.vitals,
                     'treatment_plan': pn.treatment_plan,
@@ -811,7 +821,7 @@ class PatientFullEMRView(APIView):
                 clinical_notes_data.append({
                     'type': 'SURGICAL_OPERATIVE_NOTE',
                     'recorded_at': f"{s.scheduled_date} {s.start_time}",
-                    'recorded_by': f"Surgeon: Dr. {s.lead_surgeon.user_profile.full_name}",
+                    'recorded_by': f"Surgeon: Dr. {s.lead_surgeon.user_profile.full_name}" if s.lead_surgeon else 'Surgeon',
                     'clinical_notes': f"Procedure: {s.procedure_name}. Findings: {s.surgical_findings}",
                     'vitals': {},
                     'treatment_plan': f"Post-op orders: {s.post_op_orders}",
@@ -826,9 +836,10 @@ class PatientFullEMRView(APIView):
         for rx in prescriptions:
             items_list = []
             for item in rx.items.all():
+                med_label = (item.medicine.brand_name or item.medicine.generic_name) if item.medicine else 'Unknown Medicine'
                 items_list.append({
-                    'medicine_name': item.medicine.name,
-                    'generic_name': item.medicine.generic_name,
+                    'medicine_name': med_label,
+                    'generic_name': item.medicine.generic_name if item.medicine else '',
                     'dosage': item.dosage,
                     'frequency': item.frequency,
                     'duration_days': item.duration_days,
@@ -838,7 +849,7 @@ class PatientFullEMRView(APIView):
             prescriptions_data.append({
                 'id': str(rx.id),
                 'prescription_number': rx.prescription_number,
-                'doctor_name': f"Dr. {rx.doctor.user_profile.full_name}",
+                'doctor_name': f"Dr. {rx.doctor.user_profile.full_name}" if rx.doctor else 'Doctor',
                 'diagnosis': rx.diagnosis,
                 'clinical_notes': rx.clinical_notes,
                 'is_dispensed': rx.is_dispensed,
@@ -849,12 +860,14 @@ class PatientFullEMRView(APIView):
         # 4. Diagnostic Lab Reports
         lab_orders = LabOrder.objects.filter(patient=patient).select_related(
             'doctor__user_profile'
-        ).prefetch_related('items__test', 'items__verified_by__user_profile').order_by('-created_at')
+        ).prefetch_related('items__test', 'items__validated_by__user_profile').order_by('-created_at')
 
         lab_reports_data = []
         for lo in lab_orders:
             items_list = []
             for itm in lo.items.all():
+                val_by = getattr(itm, 'validated_by', None)
+                val_at = getattr(itm, 'validated_at', None)
                 items_list.append({
                     'test_code': itm.test.code,
                     'test_name': itm.test.name,
@@ -864,13 +877,13 @@ class PatientFullEMRView(APIView):
                     'unit': itm.test.unit_of_measurement,
                     'is_abnormal': itm.is_abnormal,
                     'result_notes': itm.result_notes,
-                    'verified_by': f"Dr. {itm.verified_by.user_profile.full_name}" if itm.verified_by else None,
-                    'verified_at': itm.verified_at.isoformat() if itm.verified_at else None,
+                    'verified_by': f"Dr. {val_by.user_profile.full_name}" if val_by else None,
+                    'verified_at': val_at.isoformat() if val_at else None,
                 })
             lab_reports_data.append({
                 'id': str(lo.id),
                 'order_number': lo.order_number,
-                'doctor_name': f"Dr. {lo.doctor.user_profile.full_name}",
+                'doctor_name': f"Dr. {lo.doctor.user_profile.full_name}" if lo.doctor else 'Doctor',
                 'priority': lo.priority,
                 'status': lo.status,
                 'created_at': lo.created_at.isoformat(),
@@ -887,7 +900,7 @@ class PatientFullEMRView(APIView):
             radiology_reports_data.append({
                 'id': str(ro.id),
                 'order_number': ro.order_number,
-                'doctor_name': f"Dr. {ro.doctor.user_profile.full_name}",
+                'doctor_name': f"Dr. {ro.doctor.user_profile.full_name}" if ro.doctor else 'Doctor',
                 'radiologist_name': f"Dr. {ro.radiologist.user_profile.full_name}" if ro.radiologist else None,
                 'modality': ro.get_modality_display(),
                 'study_name': ro.study_name,
@@ -934,7 +947,7 @@ class PatientFullEMRView(APIView):
 
         # 8. Audit Trail (Only for staff roles)
         audit_trail_data = []
-        if not user_prof or user_prof.role.name != RoleEnum.PATIENT:
+        if not user_prof or (user_prof.role and user_prof.role.name != RoleEnum.PATIENT):
             audit_logs = AuditLog.objects.filter(
                 entity_type='PatientProfile',
                 entity_id=str(patient.id)
@@ -958,9 +971,9 @@ class PatientFullEMRView(APIView):
                 'gender': patient.gender,
                 'blood_group': patient.blood_group,
                 'status': patient.status,
-                'primary_branch': patient.primary_branch.name,
-                'active_allergies_count': len(patient.allergies),
-                'chronic_conditions_count': len(patient.chronic_conditions),
+                'primary_branch': patient.primary_branch.name if patient.primary_branch else 'Main Branch',
+                'active_allergies_count': len(patient.allergies or []),
+                'chronic_conditions_count': len(patient.chronic_conditions or []),
                 'total_appointments': len(appointments_data),
                 'total_admissions': len(admissions_data),
                 'total_prescriptions': len(prescriptions_data),
@@ -1010,7 +1023,7 @@ class PatientMedicalHistoryView(APIView):
     Allows clinical staff to record, update, or correct medical history and allergies.
     Preserves audit history and attribution.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientClinicalRecords]
 
     @transaction.atomic
     def post(self, request, pk):
@@ -1082,7 +1095,7 @@ class PatientConsentView(APIView):
     """
     Manages consent forms and waivers for patient procedures and records.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientDemographics]
 
     def get(self, request, pk):
         try:
@@ -1132,7 +1145,7 @@ class PatientConsentRevokeView(APIView):
     """
     Revokes an existing patient consent with justification and timestamp.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientDemographics]
 
     @transaction.atomic
     def post(self, request, pk, consent_id):
@@ -1166,7 +1179,7 @@ class PatientDocumentView(APIView):
     Uploads and retrieves document references (e.g. Govt ID, Insurance Card, Scans).
     Protected against unauthorized IDOR access, cross-branch snooping, and malicious file uploads.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientDemographics]
 
     def get(self, request, pk):
         user_prof = get_current_user_profile(request)
@@ -1288,7 +1301,7 @@ class PatientDuplicatesView(APIView):
     - Same phone number
     - Matching first & last name with same gender
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientDemographics]
 
     def get(self, request):
         user_prof = get_current_user_profile(request)
@@ -1354,7 +1367,7 @@ class PatientMergeView(APIView):
     Transactionally reassigns all clinical and billing foreign keys to the surviving patient,
     marks source patient as MERGED, and writes a comprehensive audit trail.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanAccessPatientDemographics]
 
     @transaction.atomic
     def post(self, request):

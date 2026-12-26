@@ -225,9 +225,16 @@ class ICUObservationRecordSerializer(serializers.ModelSerializer):
     recorded_by_name = serializers.CharField(source='recorded_by.user_profile.full_name', read_only=True)
     reviewed_by_name = serializers.CharField(source='reviewed_by.user_profile.full_name', read_only=True)
 
+    def to_internal_value(self, data):
+        mutable = data.copy() if hasattr(data, 'copy') else dict(data)
+        if not mutable.get('patient') and mutable.get('patient_id'):
+            mutable['patient'] = mutable.get('patient_id')
+        return super().to_internal_value(mutable)
+
     class Meta:
         model = ICUObservationRecord
         fields = '__all__'
+        read_only_fields = ['recorded_by']
 
 
 # =============================================================================

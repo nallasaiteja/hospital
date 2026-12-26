@@ -915,16 +915,46 @@ class DoctorPrescriptionsView(views.APIView):
             except Appointment.DoesNotExist:
                 pass
 
-        # Check for allergy warnings
-        allergy_warnings = []
-        allergy_terms = []
-        for a in (patient.allergies or []):
-            if isinstance(a, dict):
-                val = a.get('allergen') or a.get('name') or a.get('substance') or ''
-                if val:
-                    allergy_terms.append(str(val).strip().lower())
-            elif isinstance(a, str):
-                allergy_terms.append(a.strip().lower())
+        # Resolve medicines and run NABH CDSS Clinical Safety Checks (empty, duplicate, allergy cross-reactivity, DDI)
+        resolved_items = []
+        for item in (items_data or []):
+            med_id = item.get('medicine_id') if isinstance(item, dict) else None
+            if not med_id:
+                continue
+            med = Medicine.objects.filter(id=med_id).first()
+            if med:
+                resolved_items.append((item, med))
+
+        from apps.pharmacy_inventory.clinical_safety import evaluate_prescription_safety
+        safety = evaluate_prescription_safety(patient, [m for _, m in resolved_items])
+        override_alerts = bool(request.data.get('override_safety_alerts', False))
+        override_reason = str(request.data.get('override_reason') or '').strip()
+
+        if not resolved_items:
+            return Response(
+                {
+                    "error": "A prescription must contain at least one valid medication before it can be signed.",
+                    "code": "EMPTY_PRESCRIPTION",
+                    "safety_alerts": safety['alerts'],
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if safety['blocking'] and not (override_alerts and override_reason):
+            return Response(
+                {
+                    "error": safety['warnings'][0] if safety['warnings'] else "Clinical safety alert triggered.",
+                    "code": "CLINICAL_SAFETY_ALERT",
+                    "safety_alerts": safety['alerts'],
+                    "allergy_warnings": safety['warnings'],
+                    "requires_override_reason": True,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        allergy_warnings = list(safety['warnings'])
+        if override_alerts and safety['alerts']:
+            clinical_notes = f"{clinical_notes}\n[SAFETY OVERRIDE REASON]: {override_reason}".strip()
 
         prescription_number = f"RX-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
 
@@ -942,24 +972,7 @@ class DoctorPrescriptionsView(views.APIView):
             )
 
             created_items = []
-            for item in items_data:
-                med_id = item.get('medicine_id')
-                if not med_id:
-                    continue
-                try:
-                    med = Medicine.objects.get(id=med_id)
-                except Medicine.DoesNotExist:
-                    continue
-
-                # Allergy warning check
-                med_b = med.brand_name.lower()
-                med_g = med.generic_name.lower()
-                matched = any(
-                    alg and (alg in med_b or alg in med_g or med_b in alg or med_g in alg)
-                    for alg in allergy_terms
-                )
-                if matched:
-                    allergy_warnings.append(f"ALLERGY WARNING: Patient has a recorded allergy matching {med.brand_name} ({med.generic_name})!")
+            for item, med in resolved_items:
 
                 dosage = item.get('dosage', '1 Tablet')
                 frequency = item.get('frequency', '1-0-1')

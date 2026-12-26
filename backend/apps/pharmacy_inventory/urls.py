@@ -24,6 +24,12 @@ from .procurement_views import (
     SupplierOutstandingBalancesView, VendorPerformanceReportView
 )
 
+from .nabh_safety_views import (
+    CrashCartInventoryViewSet,
+    MedicationErrorReportViewSet,
+    MedicineSafetyFlagsView,
+)
+
 app_name = 'pharmacy_inventory'
 
 router = DefaultRouter()
@@ -47,6 +53,8 @@ router.register(r'returns', PharmacyReturnViewSet, basename='pharmacy-return')
 router.register(r'reconciliations', StockReconciliationViewSet, basename='stock-reconciliation')
 router.register(r'stock-movements', StockMovementViewSet, basename='stock-movement')
 router.register(r'assets', HospitalAssetViewSet, basename='hospital-asset')
+router.register(r'crash-carts', CrashCartInventoryViewSet, basename='crash-cart')
+router.register(r'medication-errors', MedicationErrorReportViewSet, basename='medication-error')
 
 urlpatterns = [
     path('', include(router.urls)),
@@ -60,5 +68,6 @@ urlpatterns = [
     path('outstanding-balances/', SupplierOutstandingBalancesView.as_view(), name='supplier-outstanding-balances'),
     path('vendor-performance/', VendorPerformanceReportView.as_view(), name='vendor-performance-reports'),
     path('purchase-orders/<uuid:pk>/receive/', ReceiveGoodsView.as_view(), name='purchase-order-receive'),
+    path('medicines/<uuid:pk>/safety-flags/', MedicineSafetyFlagsView.as_view(), name='medicine-safety-flags'),
 ]
 

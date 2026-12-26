@@ -482,7 +482,19 @@ class NursePatientNotesView(views.APIView):
             return Response({'error': 'Patient not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         admission = InpatientAdmission.objects.filter(patient=patient, status=AdmissionStatus.ADMITTED).first()
-        notes_text = request.data.get('notes', '').strip()
+        notes_text = (request.data.get('notes') or request.data.get('note_content') or request.data.get('content') or '').strip()
+        if not notes_text:
+            parts = []
+            sa = (request.data.get('shift_assessment') or '').strip()
+            cp = (request.data.get('care_plan_notes') or '').strip()
+            pr = (request.data.get('patient_response') or '').strip()
+            if sa:
+                parts.append(f"Shift Assessment: {sa}")
+            if cp:
+                parts.append(f"Care Plan: {cp}")
+            if pr:
+                parts.append(f"Patient Response: {pr}")
+            notes_text = "\n".join(parts).strip()
         note_type = request.data.get('note_type', 'SHIFT_ASSESSMENT')
 
         if not notes_text:

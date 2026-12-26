@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework import status, views, viewsets
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from apps.authentication.permissions import IsStaffMember, IsPharmacyStaff, IsReadOnlyOrAdmin, resolve_user_profile
+from apps.authentication.permissions import IsStaffMember, IsPharmacyStaff, IsReadOnlyOrAdmin, CanAccessPatientClinicalRecords, resolve_user_profile
 from apps.core.activity_log_service import ActivityLogService
 from apps.core.models import Branch
 from apps.billing_finance.models import Invoice, InvoiceItem, InvoiceStatus, ChargeItemType
@@ -51,7 +51,7 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
     Nurses, Pharmacists, Receptionists, and Branch Managers are strictly prohibited from creating prescriptions.
     """
     serializer_class = PrescriptionSerializer
-    permission_classes = [IsAuthenticated, IsReadOnlyOrAdmin]
+    permission_classes = [IsAuthenticated, CanAccessPatientClinicalRecords, IsReadOnlyOrAdmin]
     rbac_module = 'PHARMACY'
 
     def get_queryset(self):
@@ -96,28 +96,64 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
         if not patient:
             return Response({'error': 'Patient not found.'}, status=status.HTTP_404_NOT_FOUND)
 
+        raw_items = data.get('items') or []
+        resolved_pairs = []
+        for item in raw_items:
+            med_id = item.get('medicine_id') if isinstance(item, dict) else None
+            med = Medicine.objects.filter(id=med_id).first() if med_id else None
+            if med:
+                resolved_pairs.append((item, med))
+
+        from apps.pharmacy_inventory.clinical_safety import evaluate_prescription_safety
+        safety = evaluate_prescription_safety(patient, [m for _, m in resolved_pairs])
+        override_alerts = bool(data.get('override_safety_alerts', False))
+        override_reason = str(data.get('override_reason') or '').strip()
+
+        if not resolved_pairs:
+            return Response(
+                {
+                    'error': 'A prescription must include at least one valid medication.',
+                    'code': 'EMPTY_PRESCRIPTION',
+                    'safety_alerts': safety['alerts'],
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if safety['blocking'] and not (override_alerts and override_reason):
+            return Response(
+                {
+                    'error': safety['warnings'][0] if safety['warnings'] else 'Clinical safety alert triggered.',
+                    'code': 'CLINICAL_SAFETY_ALERT',
+                    'safety_alerts': safety['alerts'],
+                    'requires_override_reason': True,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
         rx_num = f"RX-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+        notes_val = data.get('clinical_notes', '')
+        if override_alerts and safety['alerts']:
+            notes_val = f"{notes_val}\n[SAFETY OVERRIDE REASON]: {override_reason}".strip()
+
         prescription = Prescription.objects.create(
             prescription_number=rx_num,
             patient=patient,
             doctor=doctor,
             branch=doctor.branch,
             diagnosis=data.get('diagnosis', 'Clinical Evaluation'),
-            clinical_notes=data.get('clinical_notes', '')
+            clinical_notes=notes_val,
         )
 
-        for item in data.get('items', []):
-            med = Medicine.objects.filter(id=item['medicine_id']).first()
-            if med:
-                PrescriptionItem.objects.create(
-                    prescription=prescription,
-                    medicine=med,
-                    dosage=item.get('dosage', '1 Tablet'),
-                    frequency=item.get('frequency', '1-0-1'),
-                    duration_days=item.get('duration_days', 5),
-                    total_quantity=item.get('total_quantity', 10),
-                    instructions=item.get('instructions', '')
-                )
+        for item, med in resolved_pairs:
+            PrescriptionItem.objects.create(
+                prescription=prescription,
+                medicine=med,
+                dosage=item.get('dosage', '1 Tablet'),
+                frequency=item.get('frequency', '1-0-1'),
+                duration_days=item.get('duration_days', 5),
+                total_quantity=item.get('total_quantity', 10),
+                instructions=item.get('instructions', '')
+            )
 
         ActivityLogService.record(
             action='PRESCRIPTION_ISSUED',
@@ -126,10 +162,14 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
             module='PHARMACY',
             request=request,
             branch=prescription.branch,
-            new_values={'prescription_number': rx_num, 'patient_mrn': patient.medical_record_number},
+            new_values={'prescription_number': rx_num, 'patient_mrn': patient.medical_record_number, 'safety_override': override_alerts},
             description=f"Dr. {doctor.user_profile.full_name} issued prescription {rx_num} for {patient.user_profile.full_name}.",
         )
-        return Response(PrescriptionSerializer(prescription).data, status=status.HTTP_201_CREATED)
+        resp_data = PrescriptionSerializer(prescription).data
+        if safety['alerts']:
+            resp_data['safety_alerts'] = safety['alerts']
+            resp_data['allergy_warnings'] = safety['warnings']
+        return Response(resp_data, status=status.HTTP_201_CREATED)
 
 
 class DispenseMedicationView(views.APIView):
@@ -167,7 +207,49 @@ class DispenseMedicationView(views.APIView):
         if not patient:
             return Response({'error': 'Patient not found.'}, status=status.HTTP_404_NOT_FOUND)
 
+        # NABH MOM.2a: Prevent double-dispensing an already fully dispensed prescription
+        if prescription_id:
+            locked_rx = Prescription.objects.select_for_update().filter(id=prescription_id).first()
+            if not locked_rx:
+                return Response({'error': 'Prescription not found.'}, status=status.HTTP_404_NOT_FOUND)
+            if locked_rx.status == PrescriptionStatus.DISPENSED:
+                return Response(
+                    {'error': f"Prescription {locked_rx.prescription_number} has already been fully dispensed and cannot be dispensed a second time."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if locked_rx.status == PrescriptionStatus.CANCELLED:
+                return Response(
+                    {'error': f"Prescription {locked_rx.prescription_number} is cancelled and cannot be dispensed."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         pharmacist = get_staff_profile(request.user)
+
+        # NABH MOM.2c: High-Risk / High-Alert Medication Dual-Pharmacist Verification at Dispensing
+        high_alert_meds = []
+        for itm in items:
+            b_check = MedicineBatch.objects.select_related('medicine').filter(id=itm.get('batch_id')).first()
+            if b_check and getattr(b_check.medicine, 'is_high_alert', False):
+                high_alert_meds.append(f"{b_check.medicine.brand_name} {b_check.medicine.strength or ''}".strip())
+
+        verified_by_pharmacist = None
+        dual_notes = str(data.get('dual_verification_notes') or '').strip()
+        if high_alert_meds:
+            verifier_id = data.get('verified_by_pharmacist_id')
+            if verifier_id:
+                verified_by_pharmacist = StaffProfile.objects.filter(id=verifier_id, is_active=True).first()
+            if not verified_by_pharmacist or (pharmacist and verified_by_pharmacist.id == pharmacist.id):
+                return Response(
+                    {
+                        'error': (
+                            f"High-Alert Medication Verification Required ({', '.join(high_alert_meds)}): "
+                            "A second licensed pharmacist (verified_by_pharmacist_id) must independently verify this dispensing."
+                        ),
+                        'code': 'HIGH_RISK_DUAL_VERIFICATION_REQUIRED',
+                        'high_alert_medicines': high_alert_meds,
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
 
         disp_number = f"DISP-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
         dispense_record = DispenseRecord.objects.create(
@@ -175,6 +257,8 @@ class DispenseMedicationView(views.APIView):
             prescription_id=prescription_id or None,
             patient=patient,
             pharmacist=pharmacist,
+            verified_by_pharmacist=verified_by_pharmacist,
+            dual_verification_notes=dual_notes,
             branch=pharmacist.branch,
             total_amount=Decimal('0.00')
         )

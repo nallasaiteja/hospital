@@ -12,7 +12,10 @@ from apps.authentication.permissions import IsStaffMember
 from apps.core.models import Branch, Department, AuditLog
 from apps.authentication.models import PatientProfile, StaffProfile, UserProfile
 from apps.authentication.utils import get_staff_profile, get_patient_profile
-from apps.billing_finance.models import Invoice, InvoiceItem, InvoiceStatus, ChargeItemType, Payment, PaymentMethod
+from apps.billing_finance.models import (
+    Invoice, InvoiceItem, InvoiceStatus, ChargeItemType, Payment, PaymentMethod,
+    PatientDeposit, DepositAllocation, DepositStatus
+)
 from apps.pharmacy_inventory.models import Medicine, Prescription, PrescriptionItem, DispenseRecord
 from .models import (
     EmergencyEncounter, TriageAcuity, EmergencyStatus,
@@ -351,6 +354,10 @@ class InpatientAdmissionViewSet(viewsets.ModelViewSet):
         admission_source = (data.get('admission_source') or 'OPD').strip()
         priority = (data.get('priority') or 'ROUTINE').strip()
         requested_ward_type = (data.get('requested_ward_type') or WardType.GENERAL).strip()
+        expected_discharge_date = data.get('expected_discharge_date') or None
+        if expected_discharge_date == '':
+            expected_discharge_date = None
+
         admission_deposit = Decimal(str(data.get('admission_deposit') or '0.00'))
 
         patient = PatientProfile.objects.filter(id=patient_id).first()
@@ -409,16 +416,20 @@ class InpatientAdmissionViewSet(viewsets.ModelViewSet):
                 status=adm_status,
                 admission_deposit=admission_deposit,
                 admission_date=timezone.now(),
+                expected_discharge_date=expected_discharge_date,
                 referred_by_doctor=ref_doc,
                 referred_by_phone=ref_phone,
             )
 
-            # Auto-create initial Inpatient Invoice
+            # Auto-create initial Inpatient Invoice linked to admission
             inv_number = f"INV-IPD-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
             invoice = Invoice.objects.create(
                 invoice_number=inv_number,
                 patient=patient,
                 branch=branch,
+                admission=admission,
+                encounter_type='IPD',
+                is_interim=True,
                 invoice_date=timezone.now().date(),
                 subtotal=Decimal('0.00'),
                 total_amount=Decimal('0.00'),
@@ -428,6 +439,41 @@ class InpatientAdmissionViewSet(viewsets.ModelViewSet):
             )
             admission.invoice = invoice
             admission.save(update_fields=['invoice'])
+
+            # Record PatientDeposit & post to General Ledger if admission deposit > 0
+            if admission_deposit > Decimal('0.00'):
+                staff_actor = get_staff_profile(request.user) or doctor
+                rec_num = f"DEP-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+                deposit_obj = PatientDeposit.objects.create(
+                    receipt_number=rec_num,
+                    patient=patient,
+                    branch=branch,
+                    admission=admission,
+                    amount=admission_deposit,
+                    available_balance=admission_deposit,
+                    payment_method=data.get('payment_method', PaymentMethod.CASH),
+                    transaction_reference=data.get('transaction_reference', ''),
+                    received_by=staff_actor,
+                    notes=f"IPD Admission Advance Deposit for {adm_number}"
+                )
+                try:
+                    from apps.billing_finance.general_ledger_service import GeneralLedgerService
+                    GeneralLedgerService.auto_post_module_event(
+                        event_type='PATIENT_ADVANCE',
+                        payload={
+                            'source_id': str(deposit_obj.id),
+                            'source_module': 'PATIENT_DEPOSIT',
+                            'amount': deposit_obj.amount,
+                            'payment_method': deposit_obj.payment_method,
+                            'reference': deposit_obj.receipt_number,
+                            'narration': f"IPD admission deposit {deposit_obj.receipt_number} ({adm_number})",
+                            'branch_id': branch.id if branch else None,
+                            'date': timezone.localdate(),
+                        },
+                        staff_profile=staff_actor
+                    )
+                except Exception:
+                    pass
 
             log_audit(
                 request.user,
@@ -563,23 +609,54 @@ class InpatientAdmissionActionView(views.APIView):
             )
 
         elif action == 'DISCHARGE_CLEARANCE':
-            # Update individual clearance flags: clinical, nursing, pharmacy, billing
+            # Update individual clearance flags with strict role-based separation of duties
             staff = get_staff_profile(request.user)
-            if 'clinical_clearance' in request.data:
-                admission.clinical_clearance = bool(request.data['clinical_clearance'])
-            if 'nursing_clearance' in request.data:
-                admission.nursing_clearance = bool(request.data['nursing_clearance'])
-            if 'pharmacy_clearance' in request.data:
-                admission.pharmacy_clearance = bool(request.data['pharmacy_clearance'])
-            if 'billing_clearance' in request.data:
-                admission.billing_clearance = bool(request.data['billing_clearance'])
+            role_name = ''
+            if staff and getattr(staff, 'user_profile', None) and getattr(staff.user_profile, 'role', None):
+                role_name = staff.user_profile.role.name
+            elif getattr(request.user, 'is_superuser', False):
+                role_name = 'SUPER_ADMIN'
+
+            clearance_roles = {
+                'clinical_clearance': {'DOCTOR', 'MEDICAL_DIRECTOR', 'DEPARTMENT_HEAD', 'HOSPITAL_ADMIN', 'SUPER_ADMIN', 'PLATFORM_SUPER_ADMIN'},
+                'nursing_clearance': {'NURSE', 'DOCTOR', 'MEDICAL_DIRECTOR', 'DEPARTMENT_HEAD', 'HOSPITAL_ADMIN', 'SUPER_ADMIN', 'PLATFORM_SUPER_ADMIN'},
+                'pharmacy_clearance': {'PHARMACIST', 'HOSPITAL_ADMIN', 'SUPER_ADMIN', 'PLATFORM_SUPER_ADMIN'},
+                'billing_clearance': {'BILLING_EXECUTIVE', 'CASHIER', 'FINANCE_MANAGER', 'RECEPTIONIST', 'BRANCH_MANAGER', 'HOSPITAL_ADMIN', 'SUPER_ADMIN', 'PLATFORM_SUPER_ADMIN'},
+            }
+            for flag_name, allowed_roles in clearance_roles.items():
+                if flag_name in request.data:
+                    if role_name not in allowed_roles:
+                        label = flag_name.replace('_', ' ').title()
+                        return Response(
+                            {'error': f"Role '{role_name or 'UNKNOWN'}' is not authorized to update {label}."},
+                            status=status.HTTP_403_FORBIDDEN,
+                        )
+                    setattr(admission, flag_name, bool(request.data[flag_name]))
 
             admission.cleared_by = staff
             admission.save()
 
         elif action == 'FINALIZE_DISCHARGE':
+            # Save discharge summary fields if supplied during finalization
+            if request.data.get('discharge_condition'):
+                admission.discharge_condition = str(request.data.get('discharge_condition')).strip()
+            if 'discharge_summary' in request.data and str(request.data.get('discharge_summary') or '').strip():
+                admission.discharge_summary = str(request.data.get('discharge_summary')).strip()
+            if 'follow_up_instructions' in request.data and str(request.data.get('follow_up_instructions') or '').strip():
+                admission.follow_up_instructions = str(request.data.get('follow_up_instructions')).strip()
+            if isinstance(request.data.get('discharge_medications'), list):
+                admission.discharge_medications = request.data.get('discharge_medications')
+
             # Check 4-point clearance (or authorized override)
-            override = request.data.get('override', False)
+            override = bool(request.data.get('override', False))
+            if override:
+                staff = get_staff_profile(request.user)
+                role_name = staff.user_profile.role.name if (staff and staff.user_profile and staff.user_profile.role) else ''
+                if role_name not in {'SUPER_ADMIN', 'HOSPITAL_ADMIN', 'BRANCH_MANAGER', 'MEDICAL_DIRECTOR', 'FINANCE_MANAGER'}:
+                    return Response(
+                        {'error': 'Only Hospital Admin, Branch Manager, Finance Manager, or Medical Director can override discharge clearances.'},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
             if not override:
                 missing = []
                 if not admission.clinical_clearance: missing.append('Clinical Clearance')
@@ -589,6 +666,10 @@ class InpatientAdmissionActionView(views.APIView):
                 if missing:
                     return Response({
                         'error': f"Cannot finalize discharge. Pending clearances: {', '.join(missing)}."
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                if admission.invoice and admission.invoice.balance_amount > Decimal('0.00'):
+                    return Response({
+                        'error': f"Cannot finalize discharge with unpaid invoice balance of ₹{admission.invoice.balance_amount:.2f}. Please settle the bill first."
                     }, status=status.HTTP_400_BAD_REQUEST)
 
             with transaction.atomic():
@@ -600,19 +681,26 @@ class InpatientAdmissionActionView(views.APIView):
                     admission.bed.status = BedStatus.CLEANING
                     admission.bed.save(update_fields=['status'])
 
-                # Finalize bill: calculate total bed charges and add to invoice
+                # Finalize bill: calculate unbilled bed days only (prevent double-charging)
                 if admission.invoice and admission.bed:
-                    diff_days = max(1, (admission.discharge_date - admission.admission_date).days)
-                    bed_cost = Decimal(str(diff_days)) * admission.bed.daily_rate
-
-                    # Check if bed item already added
-                    existing_bed_item = admission.invoice.items.filter(item_type=ChargeItemType.BED_CHARGE).first()
-                    if not existing_bed_item:
+                    diff_days = max(1, (admission.discharge_date.date() - admission.admission_date.date()).days)
+                    already_billed_days = (
+                        InvoiceItem.objects.filter(
+                            invoice__admission=admission,
+                            item_type=ChargeItemType.BED_CHARGE,
+                        )
+                        .exclude(invoice__status=InvoiceStatus.CANCELLED)
+                        .aggregate(total=Sum('quantity'))['total']
+                        or 0
+                    )
+                    unbilled_days = max(0, diff_days - int(already_billed_days))
+                    if unbilled_days > 0:
+                        bed_cost = Decimal(str(unbilled_days)) * admission.bed.daily_rate
                         InvoiceItem.objects.create(
                             invoice=admission.invoice,
                             item_type=ChargeItemType.BED_CHARGE,
-                            description=f"Inpatient Bed Charges ({diff_days} days @ ₹{admission.bed.daily_rate}/day) - {admission.bed.ward.name} Bed {admission.bed.bed_number}",
-                            quantity=diff_days,
+                            description=f"Inpatient Bed Charges ({unbilled_days} days @ ₹{admission.bed.daily_rate}/day) - {admission.bed.ward.name} Bed {admission.bed.bed_number}",
+                            quantity=unbilled_days,
                             unit_price=admission.bed.daily_rate,
                             subtotal=bed_cost
                         )
@@ -657,7 +745,7 @@ class PatientTransferView(views.APIView):
     def post(self, request):
         data = request.data
         admission_id = data.get('admission_id')
-        to_bed_id = data.get('to_bed_id')
+        to_bed_id = data.get('to_bed_id') or data.get('target_bed_id')
         transfer_reason = data.get('transfer_reason', '')
         clinical_handover = data.get('clinical_handover_notes', '')
 
@@ -748,8 +836,9 @@ class InpatientRunningBillView(views.APIView):
         bed_rate = admission.bed.daily_rate if admission.bed else Decimal('0.00')
         total_bed_charges = Decimal(str(running_days)) * bed_rate
 
-        # Get existing invoice items
+        # Get existing invoice items across admission invoice(s)
         invoice_items = []
+        posted_charges = []
         if admission.invoice:
             for item in admission.invoice.items.all():
                 invoice_items.append({
@@ -760,10 +849,18 @@ class InpatientRunningBillView(views.APIView):
                     'unit_price': str(item.unit_price),
                     'subtotal': str(item.subtotal)
                 })
+                posted_charges.append({
+                    'id': str(item.id),
+                    'item_name': item.description,
+                    'category': item.item_type,
+                    'quantity': item.quantity,
+                    'unit_price': str(item.unit_price),
+                    'total_amount': str(item.subtotal),
+                })
 
-        deposit_paid = admission.admission_deposit
-        invoice_total = admission.invoice.total_amount if admission.invoice else total_bed_charges
-        invoice_balance = max(Decimal('0.00'), (admission.invoice.balance_amount if admission.invoice else total_bed_charges) - deposit_paid)
+        deposit_paid = admission.admission_deposit or Decimal('0.00')
+        invoice_total = admission.invoice.total_amount if (admission.invoice and admission.invoice.total_amount > 0) else total_bed_charges
+        invoice_balance = max(Decimal('0.00'), (admission.invoice.balance_amount if (admission.invoice and admission.invoice.total_amount > 0) else total_bed_charges) - deposit_paid)
 
         return Response({
             'admission_number': admission.admission_number,
@@ -773,17 +870,22 @@ class InpatientRunningBillView(views.APIView):
             'ward_name': admission.bed.ward.name if admission.bed else '—',
             'daily_bed_rate': str(bed_rate),
             'running_days': running_days,
+            'days_stayed': running_days,
             'estimated_bed_charges': str(total_bed_charges),
+            'calculated_bed_charge': float(total_bed_charges),
             'admission_deposit_paid': str(deposit_paid),
+            'advance_deposit': float(deposit_paid),
             'invoice_number': admission.invoice.invoice_number if admission.invoice else None,
             'invoice_status': admission.invoice.status if admission.invoice else 'PENDING',
             'invoice_total': str(invoice_total),
             'net_balance_due': str(invoice_balance),
-            'items': invoice_items
+            'estimated_balance_due': float(invoice_balance),
+            'items': invoice_items,
+            'posted_charges': posted_charges,
         })
 
     def post(self, request, pk):
-        """Record an admission advance / deposit payment."""
+        """Record an admission advance / deposit payment and post to PatientDeposit & GL."""
         admission = InpatientAdmission.objects.filter(id=pk).first()
         if not admission:
             return Response({'error': 'Admission not found.'}, status=status.HTTP_404_NOT_FOUND)
@@ -795,6 +897,21 @@ class InpatientRunningBillView(views.APIView):
         admission.admission_deposit += amount
         admission.save(update_fields=['admission_deposit'])
 
+        staff_actor = get_staff_profile(request.user) or admission.admitting_doctor
+        rec_num = f"DEP-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+        deposit_obj = PatientDeposit.objects.create(
+            receipt_number=rec_num,
+            patient=admission.patient,
+            branch=admission.branch,
+            admission=admission,
+            amount=amount,
+            available_balance=amount,
+            payment_method=request.data.get('payment_method', PaymentMethod.CASH),
+            transaction_reference=request.data.get('transaction_reference', ''),
+            received_by=staff_actor,
+            notes=f"Interim IPD Advance Deposit for {admission.admission_number}"
+        )
+
         # Update linked invoice if present
         if admission.invoice:
             admission.invoice.paid_amount += amount
@@ -805,17 +922,37 @@ class InpatientRunningBillView(views.APIView):
                 admission.invoice.status = InvoiceStatus.PARTIALLY_PAID
             admission.invoice.save()
 
+        try:
+            from apps.billing_finance.general_ledger_service import GeneralLedgerService
+            GeneralLedgerService.auto_post_module_event(
+                event_type='PATIENT_ADVANCE',
+                payload={
+                    'source_id': str(deposit_obj.id),
+                    'source_module': 'PATIENT_DEPOSIT',
+                    'amount': deposit_obj.amount,
+                    'payment_method': deposit_obj.payment_method,
+                    'reference': deposit_obj.receipt_number,
+                    'narration': f"Interim IPD deposit {deposit_obj.receipt_number} ({admission.admission_number})",
+                    'branch_id': admission.branch.id if admission.branch else None,
+                    'date': timezone.localdate(),
+                },
+                staff_profile=staff_actor
+            )
+        except Exception:
+            pass
+
         log_audit(
             request.user,
             action='INPATIENT_DEPOSIT_RECORDED',
             entity_type='InpatientAdmission',
             entity_id=admission.id,
             branch=admission.branch,
-            new_val={'deposit_added': str(amount), 'total_deposit': str(admission.admission_deposit)}
+            new_val={'deposit_added': str(amount), 'total_deposit': str(admission.admission_deposit), 'receipt_number': rec_num}
         )
 
         return Response({
-            'message': f"Advance deposit of ₹{amount} recorded successfully.",
+            'message': f"Advance deposit of ₹{amount} recorded successfully (Receipt: {rec_num}).",
+            'receipt_number': rec_num,
             'total_deposit': str(admission.admission_deposit),
             'admission': InpatientAdmissionSerializer(admission).data
         })

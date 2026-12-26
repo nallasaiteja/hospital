@@ -264,7 +264,7 @@ class CorporateCustomerSerializer(serializers.ModelSerializer):
 
 class PatientInsuranceCoverageSerializer(serializers.ModelSerializer):
     patient_name = serializers.CharField(source='patient.user_profile.full_name', read_only=True)
-    patient_mrn = serializers.CharField(source='patient.user_profile.username', read_only=True)
+    patient_mrn = serializers.CharField(source='patient.medical_record_number', read_only=True)
     provider_name = serializers.CharField(source='provider.name', read_only=True)
     corporate_customer_name = serializers.CharField(source='corporate_customer.name', read_only=True)
     verified_by_name = serializers.CharField(source='verified_by.user_profile.full_name', read_only=True)
@@ -288,7 +288,7 @@ class EligibilityCheckSerializer(serializers.ModelSerializer):
 
 class PreAuthorizationRequestSerializer(serializers.ModelSerializer):
     patient_name = serializers.CharField(source='patient.user_profile.full_name', read_only=True)
-    patient_mrn = serializers.CharField(source='patient.user_profile.username', read_only=True)
+    patient_mrn = serializers.CharField(source='patient.medical_record_number', read_only=True)
     policy_number = serializers.CharField(source='coverage.policy_number', read_only=True)
     provider_name = serializers.CharField(source='coverage.provider.name', read_only=True)
     requested_by_name = serializers.CharField(source='requested_by.user_profile.full_name', read_only=True)
@@ -330,7 +330,7 @@ class ClaimSettlementSerializer(serializers.ModelSerializer):
 
 class InsuranceClaimSerializer(serializers.ModelSerializer):
     patient_name = serializers.CharField(source='patient.user_profile.full_name', read_only=True)
-    patient_mrn = serializers.CharField(source='patient.user_profile.username', read_only=True)
+    patient_mrn = serializers.CharField(source='patient.medical_record_number', read_only=True)
     provider_name = serializers.CharField(source='provider.name', read_only=True)
     corporate_name = serializers.CharField(source='corporate_customer.name', read_only=True)
     invoice_number = serializers.CharField(source='invoice.invoice_number', read_only=True)
