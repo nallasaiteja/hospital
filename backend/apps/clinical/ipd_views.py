@@ -354,6 +354,7 @@ class InpatientAdmissionViewSet(viewsets.ModelViewSet):
         admission_source = (data.get('admission_source') or 'OPD').strip()
         priority = (data.get('priority') or 'ROUTINE').strip()
         requested_ward_type = (data.get('requested_ward_type') or WardType.GENERAL).strip()
+        requested_floor = (data.get('requested_floor') or data.get('floor') or '').strip()
         expected_discharge_date = data.get('expected_discharge_date') or None
         if expected_discharge_date == '':
             expected_discharge_date = None
@@ -426,6 +427,7 @@ class InpatientAdmissionViewSet(viewsets.ModelViewSet):
                 admission_source=admission_source,
                 priority=priority,
                 requested_ward_type=requested_ward_type,
+                requested_floor=requested_floor,
                 initial_diagnosis=initial_diagnosis,
                 status=adm_status,
                 admission_deposit=admission_deposit,

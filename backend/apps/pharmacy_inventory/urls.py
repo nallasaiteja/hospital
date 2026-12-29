@@ -37,6 +37,11 @@ from .inventory_hub_views import (
     WardStockRequestListCreateView,
     WardStockRequestActionView,
 )
+from .inventory_erp_views import (
+    InventoryBatchPurchaseView,
+    InventoryBatchSaleView,
+    InventoryERPReportView,
+)
 
 app_name = 'pharmacy_inventory'
 
@@ -83,5 +88,8 @@ urlpatterns = [
     path('inventory-hub/quick-return-writeoff/', InventoryQuickReturnWriteOffView.as_view(), name='inventory-hub-quick-return-writeoff'),
     path('inventory-hub/ward-requests/', WardStockRequestListCreateView.as_view(), name='inventory-hub-ward-requests'),
     path('inventory-hub/ward-requests/<uuid:pk>/action/', WardStockRequestActionView.as_view(), name='inventory-hub-ward-request-action'),
+    path('inventory-hub/batch-purchase/', InventoryBatchPurchaseView.as_view(), name='inventory-hub-batch-purchase'),
+    path('inventory-hub/batch-sale/', InventoryBatchSaleView.as_view(), name='inventory-hub-batch-sale'),
+    path('inventory-hub/reports/<str:report_key>/', InventoryERPReportView.as_view(), name='inventory-hub-erp-report'),
 ]
 

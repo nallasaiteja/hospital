@@ -244,6 +244,7 @@ class InpatientAdmission(BaseUUIDModel):
     admission_source = models.CharField(max_length=30, default='DIRECT')  # EMERGENCY, OPD, DIRECT, TRANSFER
     priority = models.CharField(max_length=20, default='ROUTINE')  # ROUTINE, URGENT, STAT_EMERGENCY
     requested_ward_type = models.CharField(max_length=30, blank=True)
+    requested_floor = models.CharField(max_length=50, blank=True, default='', help_text="Optional requested floor for this IPD admission")
     requesting_doctor = models.ForeignKey(StaffProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name='requested_admissions')
     approved_by = models.ForeignKey(StaffProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_admissions')
     approved_at = models.DateTimeField(null=True, blank=True)

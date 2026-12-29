@@ -93,6 +93,12 @@ class Medicine(BaseUUIDModel):
     is_emergency_med = models.BooleanField(default=False, db_index=True, help_text="Crash-cart / Emergency medication")
     high_risk_category = models.CharField(max_length=50, blank=True, help_text="e.g. NARCOTIC, CHEMOTHERAPY, ANTICOAGULANT, INSULIN, ELECTROLYTE")
     lasa_lookalike_note = models.CharField(max_length=255, blank=True, help_text="Warning note for confusing look-alike/sound-alike drug pairs or strengths")
+    # Indian Pharmacy ERP fields (HSN, GST, Pack, Rack, Drug Schedule)
+    hsn_code = models.CharField(max_length=20, blank=True, default='', db_index=True)
+    gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=12.00)
+    pack_size = models.CharField(max_length=50, blank=True, default='10 Tablet')
+    rack_number = models.CharField(max_length=40, blank=True, default='')
+    drug_schedule = models.CharField(max_length=20, blank=True, default='OTC', help_text="OTC, H, H1, X, G")
 
     def save(self, *args, **kwargs):
         if not self.code:
@@ -194,6 +200,13 @@ class MedicineBatch(BaseUUIDModel):
     quantity_in_stock = models.IntegerField(default=0)
     unit_purchase_cost = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     unit_selling_price = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    mrp = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    ptr = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    pts = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=12.00)
+    hsn_code = models.CharField(max_length=20, blank=True, default='')
+    rack_number = models.CharField(max_length=40, blank=True, default='')
+    free_quantity = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=25, choices=BatchStatus.choices, default=BatchStatus.AVAILABLE)
     location_name = models.CharField(max_length=100, default='Central Pharmacy')
 
@@ -470,6 +483,13 @@ class GoodsReceiptItem(BaseUUIDModel):
     expiry_date = models.DateField()
     unit_purchase_cost = models.DecimalField(max_digits=10, decimal_places=2)
     unit_selling_price = models.DecimalField(max_digits=10, decimal_places=2)
+    free_quantity = models.PositiveIntegerField(default=0)
+    mrp = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=12.00)
+    hsn_code = models.CharField(max_length=20, blank=True, default='')
+    discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0.00)
+    discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    rack_number = models.CharField(max_length=40, blank=True, default='')
     created_batch = models.ForeignKey(MedicineBatch, on_delete=models.SET_NULL, null=True, blank=True, related_name='originating_grn_items')
 
     class Meta:
@@ -708,6 +728,14 @@ class DispenseItem(BaseUUIDModel):
     quantity = models.PositiveIntegerField()
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
     unit_cost = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    free_quantity = models.PositiveIntegerField(default=0)
+    mrp = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    ptr = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    pts = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=12.00)
+    hsn_code = models.CharField(max_length=20, blank=True, default='')
+    discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0.00)
+    discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     subtotal = models.DecimalField(max_digits=10, decimal_places=2)
 
     class Meta:
