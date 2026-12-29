@@ -29,6 +29,14 @@ from .nabh_safety_views import (
     MedicationErrorReportViewSet,
     MedicineSafetyFlagsView,
 )
+from .inventory_hub_views import (
+    InventoryHubSummaryView,
+    InventoryQuickPurchaseView,
+    InventoryQuickSaleView,
+    InventoryQuickReturnWriteOffView,
+    WardStockRequestListCreateView,
+    WardStockRequestActionView,
+)
 
 app_name = 'pharmacy_inventory'
 
@@ -69,5 +77,11 @@ urlpatterns = [
     path('vendor-performance/', VendorPerformanceReportView.as_view(), name='vendor-performance-reports'),
     path('purchase-orders/<uuid:pk>/receive/', ReceiveGoodsView.as_view(), name='purchase-order-receive'),
     path('medicines/<uuid:pk>/safety-flags/', MedicineSafetyFlagsView.as_view(), name='medicine-safety-flags'),
+    path('inventory-hub/summary/', InventoryHubSummaryView.as_view(), name='inventory-hub-summary'),
+    path('inventory-hub/quick-purchase/', InventoryQuickPurchaseView.as_view(), name='inventory-hub-quick-purchase'),
+    path('inventory-hub/quick-sale/', InventoryQuickSaleView.as_view(), name='inventory-hub-quick-sale'),
+    path('inventory-hub/quick-return-writeoff/', InventoryQuickReturnWriteOffView.as_view(), name='inventory-hub-quick-return-writeoff'),
+    path('inventory-hub/ward-requests/', WardStockRequestListCreateView.as_view(), name='inventory-hub-ward-requests'),
+    path('inventory-hub/ward-requests/<uuid:pk>/action/', WardStockRequestActionView.as_view(), name='inventory-hub-ward-request-action'),
 ]
 

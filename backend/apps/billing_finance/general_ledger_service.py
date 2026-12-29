@@ -642,6 +642,15 @@ class GeneralLedgerService:
             if not narration:
                 narration = f"Vendor payment disbursement for bill #{reference}"
 
+        elif event_type == 'SUPPLIER_RETURN_CREDIT':
+            # Supplier return / credit note: Debit Supplier AP, Credit Inventory/Supplies
+            lines = [
+                {'account_id': acc_supplier_ap.id, 'debit_amount': amount, 'credit_amount': Decimal('0.00'), 'description': 'Supplier return credit note reducing AP'},
+                {'account_id': acc_inventory.id, 'debit_amount': Decimal('0.00'), 'credit_amount': amount, 'description': 'Returned inventory credited out'}
+            ]
+            if not narration:
+                narration = f"Supplier return credit note #{reference}"
+
         elif event_type == 'BANK_CHARGES':
             # Bank charges: Debit Bank Charges Expense, Credit Bank
             lines = [

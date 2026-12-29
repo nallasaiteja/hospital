@@ -1130,7 +1130,7 @@ class IPDFinalBillPacketView(APIView):
                 'total': str(ward_meds_total),
             })
 
-        # Receipt details (Page 4)
+        # Receipt details (Page 4) — always reflect ACTUAL paid amount (never fabricate full payment on unpaid bills)
         latest_receipt = inv.issued_receipts.order_by('-payment_date').first()
         latest_payment = inv.payments.order_by('-payment_date').first()
         receipt_number = (
@@ -1147,8 +1147,41 @@ class IPDFinalBillPacketView(APIView):
                 else prof.full_name
             )
         )
-        paid_for_receipt = inv.paid_amount if inv.paid_amount > Decimal('0.00') else inv.total_amount
+        paid_for_receipt = inv.paid_amount or Decimal('0.00')
+        current_balance = inv.balance_amount or Decimal('0.00')
         towards_categories = ', '.join([r['category'].split('(')[0].strip() for r in summary_rows[:6]]) or inv.encounter_type
+
+        # Other pending bills for the same patient (previous unpaid OPD / IPD / Lab / Pharmacy dues)
+        other_pending_qs = _scope_by_hospital(
+            Invoice.objects.filter(
+                patient=pat,
+                balance_amount__gt=Decimal('0.00'),
+            ).exclude(
+                id=inv.id
+            ).exclude(
+                status__in=[InvoiceStatus.CANCELLED, InvoiceStatus.PAID]
+            ),
+            hospital_id,
+            is_super,
+        ).order_by('invoice_date', 'created_at')
+
+        previous_pending_bills = [
+            {
+                'id': str(ob.id),
+                'invoice_number': ob.invoice_number,
+                'invoice_date': ob.invoice_date.strftime('%d/%m/%Y') if ob.invoice_date else '',
+                'encounter_type': ob.encounter_type or 'GENERAL',
+                'status': ob.status,
+                'total_amount': str(ob.total_amount),
+                'paid_amount': str(ob.paid_amount),
+                'balance_amount': str(ob.balance_amount),
+            }
+            for ob in other_pending_qs[:25]
+        ]
+        previous_pending_total = sum(
+            (Decimal(b['balance_amount']) for b in previous_pending_bills), Decimal('0.00')
+        )
+        grand_total_payable = current_balance + previous_pending_total
 
         return Response(
             {
@@ -1196,10 +1229,15 @@ class IPDFinalBillPacketView(APIView):
                     'discount_amount': str(inv.discount_amount),
                     'tax_amount': str(inv.tax_amount),
                     'total_amount': str(inv.total_amount),
-                    'paid_amount': str(inv.paid_amount),
-                    'balance_amount': str(inv.balance_amount),
+                    'paid_amount': str(paid_for_receipt),
+                    'balance_amount': str(current_balance),
+                    'is_pending': current_balance > Decimal('0.00'),
                     'total_in_words': _inr_amount_to_words(inv.total_amount),
                 },
+                'previous_pending_bills': previous_pending_bills,
+                'previous_pending_total': str(previous_pending_total),
+                'grand_total_payable': str(grand_total_payable),
+                'grand_total_payable_in_words': _inr_amount_to_words(grand_total_payable),
                 'summary_rows': summary_rows,
                 'ward_medicines': {
                     'items': ward_meds,
@@ -1219,7 +1257,10 @@ class IPDFinalBillPacketView(APIView):
                     'received_from': up.full_name if up else '',
                     'amount_paid': str(paid_for_receipt),
                     'amount_in_words': _inr_amount_to_words(paid_for_receipt),
-                    'payment_method': latest_payment.payment_method if latest_payment else 'CASH',
+                    'pending_balance': str(current_balance),
+                    'is_unpaid': paid_for_receipt <= Decimal('0.00') and current_balance > Decimal('0.00'),
+                    'is_partially_paid': paid_for_receipt > Decimal('0.00') and current_balance > Decimal('0.00'),
+                    'payment_method': latest_payment.payment_method if latest_payment else ('PENDING' if paid_for_receipt <= Decimal('0.00') else 'CASH'),
                     'towards': towards_categories,
                     'cashier_name': cashier_name,
                     'insurance_claim_note': f"Claim submitted to {pat.insurance_provider}" if pat.insurance_provider else '',

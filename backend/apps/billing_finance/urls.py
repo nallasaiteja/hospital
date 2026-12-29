@@ -53,6 +53,7 @@ from .insurance_views import (
     ClaimSettlementViewSet, CorporateInvoiceViewSet,
     InsuranceReceivablesView, InsuranceDashboardStatsView
 )
+from .insurance_sync import InsuranceHubSummaryView
 from .financial_account_views import (
     FinancialAccountViewSet, BankStatementViewSet,
     AccountReconciliationViewSet, FinancialDocumentViewSet
@@ -117,6 +118,7 @@ router.register(r'liquidity-alerts', LiquidityAlertViewSet, basename='liquidity-
 urlpatterns = [
     path('loans/dashboard/', LoanLiabilityDashboardView.as_view(), name='loan-liability-dashboard'),
     path('loans/export-csv/', LoanLiabilityReportExportView.as_view(), name='loan-liability-export-csv'),
+    path('insurance-hub/summary/', InsuranceHubSummaryView.as_view(), name='insurance-hub-summary'),
     path('', include(router.urls)),
     path('dashboard-stats/', BillingDashboardStatsView.as_view(), name='billing-dashboard-stats'),
     path('reception-desk/overview/', ReceptionBillingOverviewView.as_view(), name='reception-desk-overview'),

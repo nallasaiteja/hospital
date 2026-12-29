@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from apps.authentication.permissions import IsStaffMember
 from apps.core.models import Branch, Department, AuditLog
-from apps.authentication.models import PatientProfile, StaffProfile, UserProfile
+from apps.authentication.models import PatientProfile, StaffProfile, UserProfile, PatientConsent, ConsentType, ConsentStatus
 from apps.authentication.utils import get_staff_profile, get_patient_profile
 from apps.billing_finance.models import (
     Invoice, InvoiceItem, InvoiceStatus, ChargeItemType, Payment, PaymentMethod,
@@ -397,10 +397,24 @@ class InpatientAdmissionViewSet(viewsets.ModelViewSet):
 
             ref_doc = (request.data.get('referred_by_doctor') or getattr(patient, 'referred_by_doctor', '') or '').strip()
             ref_phone = (request.data.get('referred_by_phone') or getattr(patient, 'referred_by_phone', '') or '').strip()
+            ins_provider = (request.data.get('insurance_provider') or '').strip()
+            ins_policy = (request.data.get('insurance_policy_number') or '').strip()
+            consent_type_val = (request.data.get('informed_consent_type') or request.data.get('initial_consent') or '').strip()
+            consent_notes_val = (request.data.get('consent_notes') or '').strip()
+
+            patient_update_fields = []
             if ref_doc and not patient.referred_by_doctor:
                 patient.referred_by_doctor = ref_doc
                 patient.referred_by_phone = ref_phone
-                patient.save(update_fields=['referred_by_doctor', 'referred_by_phone'])
+                patient_update_fields.extend(['referred_by_doctor', 'referred_by_phone'])
+            if ins_provider and patient.insurance_provider != ins_provider:
+                patient.insurance_provider = ins_provider
+                patient_update_fields.append('insurance_provider')
+            if ins_policy and patient.insurance_policy_number != ins_policy:
+                patient.insurance_policy_number = ins_policy
+                patient_update_fields.append('insurance_policy_number')
+            if patient_update_fields:
+                patient.save(update_fields=patient_update_fields)
 
             admission = InpatientAdmission.objects.create(
                 admission_number=adm_number,
@@ -419,7 +433,33 @@ class InpatientAdmissionViewSet(viewsets.ModelViewSet):
                 expected_discharge_date=expected_discharge_date,
                 referred_by_doctor=ref_doc,
                 referred_by_phone=ref_phone,
+                insurance_provider=ins_provider,
+                insurance_policy_number=ins_policy,
+                informed_consent_type=consent_type_val,
+                consent_notes=consent_notes_val,
             )
+
+            # Sync IPD insurance details directly to Insurance Coordinator's Policy Registry
+            if ins_provider or ins_policy:
+                try:
+                    from apps.billing_finance.insurance_sync import sync_patient_insurance_to_coverage
+                    sync_patient_insurance_to_coverage(patient, ins_provider, ins_policy)
+                except Exception:
+                    pass
+
+            # Record optional PatientConsent in EMR if consent type or notes provided
+            if consent_type_val or consent_notes_val:
+                valid_types = {choice[0] for choice in ConsentType.choices}
+                resolved_consent_type = consent_type_val if consent_type_val in valid_types else ConsentType.GENERAL_TREATMENT
+                staff_actor_consent = get_staff_profile(request.user) or doctor
+                PatientConsent.objects.create(
+                    hospital_id=patient.hospital_id or (branch.hospital_id if branch else None),
+                    patient=patient,
+                    consent_type=resolved_consent_type,
+                    status=ConsentStatus.GRANTED,
+                    recorded_by=staff_actor_consent,
+                    notes=consent_notes_val or f"Recorded during IPD Admission {adm_number}",
+                )
 
             # Auto-create initial Inpatient Invoice linked to admission
             inv_number = f"INV-IPD-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"

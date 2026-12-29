@@ -253,6 +253,24 @@ class InsuranceClaimViewSet(viewsets.ModelViewSet):
         claim.submission_reference = ref
         claim.submitted_date = timezone.localdate()
         claim.save(update_fields=['status', 'submission_method', 'submission_reference', 'submitted_date'])
+        try:
+            from .general_ledger_service import GeneralLedgerService
+            if claim.claim_amount and claim.claim_amount > Decimal('0.00'):
+                GeneralLedgerService.auto_post_module_event(
+                    event_type='INSURANCE_CLAIM_BILLING',
+                    payload={
+                        'source_id': str(claim.id),
+                        'source_module': 'INSURANCE_CLAIM',
+                        'amount': claim.claim_amount,
+                        'reference': claim.claim_number,
+                        'narration': f"Insurance claim submitted: {claim.claim_number} ({claim.provider.name if claim.provider else 'TPA'})",
+                        'branch_id': claim.invoice.branch_id if (claim.invoice and claim.invoice.branch) else None,
+                        'date': claim.submitted_date or timezone.localdate(),
+                    },
+                    staff_profile=staff,
+                )
+        except Exception:
+            pass
         return Response({"status": "SUCCESS", "claim_status": claim.status})
 
     @action(detail=True, methods=['post'], url_path='adjudicate', permission_classes=[IsStaffMember])
@@ -385,7 +403,7 @@ class ClaimSettlementViewSet(viewsets.ModelViewSet):
             try:
                 from .general_ledger_service import GeneralLedgerService
                 GeneralLedgerService.auto_post_module_event(
-                    event_type='TPA_CLAIM_SETTLEMENT',
+                    event_type='INSURANCE_SETTLEMENT',
                     payload={
                         'source_id': str(settlement.id),
                         'source_module': 'INSURANCE_SETTLEMENT',

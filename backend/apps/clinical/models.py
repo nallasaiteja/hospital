@@ -270,6 +270,10 @@ class InpatientAdmission(BaseUUIDModel):
     invoice = models.ForeignKey('billing_finance.Invoice', on_delete=models.SET_NULL, null=True, blank=True, related_name='inpatient_records')
     referred_by_doctor = models.CharField(max_length=150, blank=True, help_text="Referring doctor or clinic name for this IPD admission")
     referred_by_phone = models.CharField(max_length=25, blank=True, help_text="Referring doctor's contact phone number")
+    insurance_provider = models.CharField(max_length=150, blank=True, default='', help_text="Optional Insurance / TPA provider for this IPD admission")
+    insurance_policy_number = models.CharField(max_length=100, blank=True, default='', help_text="Optional Policy / Card number for this IPD admission")
+    informed_consent_type = models.CharField(max_length=40, blank=True, default='', help_text="Optional Initial Informed Consent type recorded at IPD admission")
+    consent_notes = models.TextField(blank=True, default='', help_text="Optional Consent Documentation Notes recorded at IPD admission")
 
     class Meta:
         db_table = 'hms_inpatient_admissions'

@@ -1055,3 +1055,42 @@ class MedicationErrorReport(BaseUUIDModel):
 
     def __str__(self):
         return f"{self.report_number} ({self.event_type} - {self.severity})"
+
+
+
+class WardStockRequestStatus(models.TextChoices):
+    PENDING = 'PENDING', 'Pending Inventory Approval'
+    ISSUED = 'ISSUED', 'Approved & Stock Issued'
+    REJECTED = 'REJECTED', 'Rejected'
+
+
+class WardStockRequest(BaseUUIDModel):
+    """
+    Internal stock / medicine / consumable requests submitted by Nurses, Doctors, or
+    Department Heads and fulfilled directly by the Inventory Manager with live FEFO stock
+    deduction, optional patient IPD billing sync, and General Ledger posting.
+    """
+    hospital = models.ForeignKey('core.Hospital', on_delete=models.PROTECT, null=True, blank=True, db_index=True)
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name='ward_stock_requests')
+    request_number = models.CharField(max_length=50, unique=True, db_index=True)
+    requested_by = models.ForeignKey(StaffProfile, on_delete=models.PROTECT, related_name='submitted_ward_requests')
+    requester_role = models.CharField(max_length=40, blank=True)
+    ward_or_department = models.CharField(max_length=120, default='General Ward')
+    medicine = models.ForeignKey(Medicine, on_delete=models.PROTECT, related_name='ward_requests')
+    quantity_requested = models.PositiveIntegerField()
+    quantity_issued = models.PositiveIntegerField(default=0)
+    urgency = models.CharField(max_length=20, default='ROUTINE')  # ROUTINE, URGENT, STAT
+    patient = models.ForeignKey(PatientProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name='ward_stock_requests')
+    notes = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=WardStockRequestStatus.choices, default=WardStockRequestStatus.PENDING, db_index=True)
+    processed_by = models.ForeignKey(StaffProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name='processed_ward_requests')
+    processed_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.CharField(max_length=255, blank=True)
+    issue_reference = models.CharField(max_length=60, blank=True)
+
+    class Meta:
+        db_table = 'hms_ward_stock_requests'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"[{self.request_number}] {self.medicine.brand_name} x{self.quantity_requested} ({self.status})"

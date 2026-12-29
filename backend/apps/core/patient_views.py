@@ -512,6 +512,14 @@ class PatientManagementView(APIView):
             referred_by_phone=(data.get('referred_by_phone') or '').strip(),
         )
 
+        # Auto-sync insurance details to Insurance Coordinator Policy Registry
+        if patient.insurance_provider or patient.insurance_policy_number:
+            try:
+                from apps.billing_finance.insurance_sync import sync_patient_insurance_to_coverage
+                sync_patient_insurance_to_coverage(patient, patient.insurance_provider, patient.insurance_policy_number)
+            except Exception:
+                pass
+
         # Create initial consent if provided
         initial_consent = data.get('initial_consent_type')
         if initial_consent:
@@ -624,6 +632,14 @@ class PatientDetailView(APIView):
                 setattr(patient, f, d[f])
                 new_values[f] = str(d[f]) if hasattr(d[f], 'isoformat') else d[f]
         patient.save()
+
+        # Auto-sync updated insurance details to Insurance Coordinator Policy Registry
+        if patient.insurance_provider or patient.insurance_policy_number:
+            try:
+                from apps.billing_finance.insurance_sync import sync_patient_insurance_to_coverage
+                sync_patient_insurance_to_coverage(patient, patient.insurance_provider, patient.insurance_policy_number)
+            except Exception:
+                pass
 
         # Audit logging
         AuditLog.objects.create(
