@@ -1231,3 +1231,263 @@ class InventoryERPReportView(views.APIView):
             })
 
         return Response({'error': f"Unknown report_key '{report_key}'."}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class InventorySmartReorderView(views.APIView):
+    """
+    Smart Auto-Reorder List (EasySol-style: Reorder on Minimum Stock & Sale Velocity Basis).
+    GET: Computes live reorder suggestions across active medicines using current non-expired
+         stock, minimum reorder_level, and historical sales/dispense velocity over lookback_days.
+    POST: Generates real DRAFT PurchaseOrder(s) grouped by supplier for selected reorder items.
+    """
+    permission_classes = [IsAuthenticated, IsStaffMember]
+
+    def get(self, request):
+        import math
+        _prof, _staff, hospital, branch, is_super = _resolve_hospital_and_branch(
+            request, request.query_params.get('branch_id')
+        )
+        mode = (request.query_params.get('mode') or 'combined').strip().lower()
+        if mode not in ('combined', 'min_stock', 'sale_basis'):
+            mode = 'combined'
+
+        try:
+            lookback_days = max(1, min(180, int(request.query_params.get('lookback_days') or 30)))
+        except (TypeError, ValueError):
+            lookback_days = 30
+        try:
+            cover_days = max(1, min(180, int(request.query_params.get('cover_days') or 30)))
+        except (TypeError, ValueError):
+            cover_days = 30
+
+        today = timezone.localdate()
+        since_date = today - timedelta(days=lookback_days)
+
+        med_qs = Medicine.objects.filter(is_active=True)
+        if hospital:
+            med_qs = med_qs.filter(hospital=hospital)
+
+        batch_qs = MedicineBatch.objects.filter(
+            status=BatchStatus.AVAILABLE,
+            expiry_date__gt=today,
+            quantity_in_stock__gt=0,
+        ).select_related('supplier')
+        if hospital:
+            batch_qs = batch_qs.filter(hospital=hospital)
+        if branch and not is_super:
+            batch_qs = batch_qs.filter(branch=branch)
+
+        # Aggregate current stock & latest supplier/cost per medicine
+        stock_by_med = {}
+        supplier_by_med = {}
+        cost_by_med = {}
+        for b in batch_qs.order_by('-created_at'):
+            mid = b.medicine_id
+            stock_by_med[mid] = stock_by_med.get(mid, 0) + (b.quantity_in_stock or 0)
+            if mid not in supplier_by_med and b.supplier:
+                supplier_by_med[mid] = {'id': str(b.supplier.id), 'name': b.supplier.name}
+            if mid not in cost_by_med and (b.ptr or b.unit_purchase_cost):
+                cost_by_med[mid] = b.ptr if (b.ptr and b.ptr > 0) else b.unit_purchase_cost
+
+        # Aggregate sales/dispense velocity over lookback_days
+        disp_qs = DispenseItem.objects.filter(
+            dispense_record__dispensed_at__date__gte=since_date
+        ).select_related('dispense_record')
+        if hospital:
+            disp_qs = disp_qs.filter(dispense_record__hospital=hospital)
+        if branch and not is_super:
+            disp_qs = disp_qs.filter(dispense_record__branch=branch)
+
+        sold_by_med = {}
+        for row in disp_qs.values('batch__medicine_id').annotate(total_sold=Sum('quantity')):
+            if row['batch__medicine_id']:
+                sold_by_med[row['batch__medicine_id']] = int(row['total_sold'] or 0)
+
+        # Fallback supplier & purchase cost from latest GRN item if no active batch exists
+        grn_qs = GoodsReceiptItem.objects.select_related('grn__purchase_order__supplier').order_by('-id')
+        if hospital:
+            grn_qs = grn_qs.filter(grn__hospital=hospital)
+        for g in grn_qs[:500]:
+            mid = g.medicine_id
+            if mid not in supplier_by_med and g.grn and g.grn.purchase_order and g.grn.purchase_order.supplier:
+                sup = g.grn.purchase_order.supplier
+                supplier_by_med[mid] = {'id': str(sup.id), 'name': sup.name}
+            if mid not in cost_by_med and (g.ptr or g.unit_purchase_cost):
+                cost_by_med[mid] = g.ptr if (g.ptr and g.ptr > 0) else g.unit_purchase_cost
+
+        items = []
+        critical_count = 0
+        total_suggested_units = 0
+        estimated_po_value = Decimal('0.00')
+
+        for med in med_qs.order_by('brand_name'):
+            mid = med.id
+            current_stock = int(stock_by_med.get(mid, 0))
+            reorder_level = int(med.reorder_level or 0)
+            sold_qty = int(sold_by_med.get(mid, 0))
+            avg_daily_sale = round(sold_qty / lookback_days, 2) if sold_qty > 0 else 0.0
+            projected_need = int(math.ceil(avg_daily_sale * cover_days)) if avg_daily_sale > 0 else 0
+            days_left = round(current_stock / avg_daily_sale, 1) if avg_daily_sale > 0 else None
+
+            min_shortfall = max(0, reorder_level - current_stock)
+            sale_shortfall = max(0, projected_need - current_stock)
+
+            if mode == 'min_stock':
+                qualifies = current_stock <= reorder_level
+                suggested_qty = max(min_shortfall, reorder_level) if qualifies and min_shortfall == 0 else min_shortfall
+                reason = 'Below Min Stock'
+            elif mode == 'sale_basis':
+                qualifies = sold_qty > 0 and sale_shortfall > 0
+                suggested_qty = sale_shortfall
+                reason = f'{cover_days}d Sales Cover'
+            else:
+                qualifies = (current_stock <= reorder_level) or (sold_qty > 0 and sale_shortfall > 0)
+                suggested_qty = max(min_shortfall, sale_shortfall)
+                if qualifies and suggested_qty == 0:
+                    suggested_qty = max(10, reorder_level)
+                if current_stock <= reorder_level and sale_shortfall > 0:
+                    reason = 'Min Stock + Sales Velocity'
+                elif current_stock <= reorder_level:
+                    reason = 'Below Min Stock'
+                else:
+                    reason = f'{cover_days}d Sales Cover'
+
+            if not qualifies or suggested_qty <= 0:
+                continue
+
+            if current_stock == 0 or (days_left is not None and days_left <= 7):
+                urgency = 'CRITICAL'
+                critical_count += 1
+            elif current_stock <= reorder_level or (days_left is not None and days_left <= 15):
+                urgency = 'HIGH'
+            else:
+                urgency = 'NORMAL'
+
+            unit_cost = _dec(cost_by_med.get(mid), '0.00')
+            if unit_cost <= 0 and med.standard_purchase_cost:
+                unit_cost = _dec(med.standard_purchase_cost, '0.00')
+            elif unit_cost <= 0 and med.standard_selling_price:
+                unit_cost = (_dec(med.standard_selling_price, '0.00') * Decimal('0.75')).quantize(Decimal('0.01'))
+            est_cost = (Decimal(str(suggested_qty)) * unit_cost).quantize(Decimal('0.01'))
+            sup_info = supplier_by_med.get(mid) or {'id': None, 'name': 'Unassigned Supplier'}
+
+            total_suggested_units += suggested_qty
+            estimated_po_value += est_cost
+
+            items.append({
+                'medicine_id': str(mid),
+                'item_name': med.brand_name,
+                'generic_name': med.generic_name or '',
+                'sku': med.sku or '',
+                'pack_size': med.pack_size or '1 Unit',
+                'supplier_id': sup_info['id'],
+                'supplier_name': sup_info['name'],
+                'current_stock': current_stock,
+                'reorder_level': reorder_level,
+                'sold_in_lookback': sold_qty,
+                'avg_daily_sale': avg_daily_sale,
+                'projected_need': projected_need,
+                'days_of_stock_left': days_left,
+                'suggested_order_qty': suggested_qty,
+                'unit_cost': str(unit_cost),
+                'estimated_cost': str(est_cost),
+                'urgency': urgency,
+                'reason': reason,
+            })
+
+        urgency_rank = {'CRITICAL': 0, 'HIGH': 1, 'NORMAL': 2}
+        items.sort(key=lambda x: (urgency_rank.get(x['urgency'], 3), -x['suggested_order_qty'], x['item_name']))
+
+        return Response({
+            'mode': mode,
+            'lookback_days': lookback_days,
+            'cover_days': cover_days,
+            'summary': {
+                'items_to_reorder': len(items),
+                'critical_count': critical_count,
+                'total_suggested_units': total_suggested_units,
+                'estimated_po_value': str(estimated_po_value.quantize(Decimal('0.01'))),
+            },
+            'items': items,
+        })
+
+    @transaction.atomic
+    def post(self, request):
+        """Generate real DRAFT Purchase Orders grouped by supplier from selected Smart Reorder rows."""
+        _prof, staff, hospital, branch, _is_super = _resolve_hospital_and_branch(
+            request, request.data.get('branch_id')
+        )
+        if not staff:
+            staff = StaffProfile.objects.first()
+
+        selected = request.data.get('items') or []
+        fallback_supplier_id = request.data.get('default_supplier_id')
+        if not isinstance(selected, list) or len(selected) == 0:
+            return Response({'error': 'Please select at least one item to generate a Purchase Order.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        fallback_supplier = Supplier.objects.filter(id=fallback_supplier_id).first() if fallback_supplier_id else Supplier.objects.filter(is_active=True).first()
+        grouped = {}
+        for row in selected:
+            med = Medicine.objects.filter(id=row.get('medicine_id')).first()
+            if not med:
+                continue
+            qty = int(row.get('quantity') or 0)
+            if qty <= 0:
+                continue
+            sup = Supplier.objects.filter(id=row.get('supplier_id')).first() if row.get('supplier_id') else fallback_supplier
+            if not sup:
+                return Response(
+                    {'error': f"No supplier found for {med.brand_name}. Please add a supplier first."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            unit_cost = _dec(row.get('unit_cost'), '0.00')
+            grouped.setdefault(sup.id, {'supplier': sup, 'rows': []})['rows'].append((med, qty, unit_cost))
+
+        if not grouped:
+            return Response({'error': 'No valid items with quantity > 0 selected.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        today = timezone.localdate()
+        created_pos = []
+        for sup_id, bucket in grouped.items():
+            sup = bucket['supplier']
+            po_num = f"PO-REORD-{today.strftime('%Y%m%d')}-{uuid.uuid4().hex[:5].upper()}"
+            po_total = Decimal('0.00')
+            po = PurchaseOrder.objects.create(
+                hospital=hospital,
+                po_number=po_num,
+                branch=branch,
+                supplier=sup,
+                ordered_by=staff,
+                expected_delivery_date=today + timedelta(days=3),
+                status=PurchaseOrderStatus.DRAFT,
+                total_amount=Decimal('0.00'),
+                notes='Auto-generated from Smart Auto-Reorder List (Min Stock & Sales Velocity).',
+            )
+            for med, qty, unit_cost in bucket['rows']:
+                line_total = (Decimal(str(qty)) * unit_cost).quantize(Decimal('0.01'))
+                po_total += line_total
+                PurchaseOrderItem.objects.create(
+                    hospital=hospital,
+                    purchase_order=po,
+                    medicine=med,
+                    item_name=med.brand_name,
+                    quantity=qty,
+                    quantity_received=0,
+                    unit_cost=unit_cost,
+                    subtotal=line_total,
+                )
+            po.total_amount = po_total
+            po.save(update_fields=['total_amount'])
+            created_pos.append({
+                'po_id': str(po.id),
+                'po_number': po.po_number,
+                'supplier_name': sup.name,
+                'item_count': len(bucket['rows']),
+                'total_amount': str(po_total),
+            })
+
+        return Response({
+            'message': f"Created {len(created_pos)} Draft Purchase Order(s) successfully.",
+            'purchase_orders': created_pos,
+        }, status=status.HTTP_201_CREATED)
+

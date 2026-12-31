@@ -41,6 +41,7 @@ from .inventory_erp_views import (
     InventoryBatchPurchaseView,
     InventoryBatchSaleView,
     InventoryERPReportView,
+    InventorySmartReorderView,
 )
 
 app_name = 'pharmacy_inventory'
@@ -91,5 +92,6 @@ urlpatterns = [
     path('inventory-hub/batch-purchase/', InventoryBatchPurchaseView.as_view(), name='inventory-hub-batch-purchase'),
     path('inventory-hub/batch-sale/', InventoryBatchSaleView.as_view(), name='inventory-hub-batch-sale'),
     path('inventory-hub/reports/<str:report_key>/', InventoryERPReportView.as_view(), name='inventory-hub-erp-report'),
+    path('inventory-hub/smart-reorder/', InventorySmartReorderView.as_view(), name='inventory-hub-smart-reorder'),
 ]
 
