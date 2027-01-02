@@ -901,11 +901,45 @@ class InpatientRunningBillView(views.APIView):
                 })
 
         deposit_paid = admission.admission_deposit or Decimal('0.00')
-        invoice_total = admission.invoice.total_amount if (admission.invoice and admission.invoice.total_amount > 0) else total_bed_charges
-        invoice_balance = max(Decimal('0.00'), (admission.invoice.balance_amount if (admission.invoice and admission.invoice.total_amount > 0) else total_bed_charges) - deposit_paid)
+        if admission.invoice and admission.invoice.total_amount > 0:
+            invoice_total = admission.invoice.total_amount
+            invoice_paid = admission.invoice.paid_amount or Decimal('0.00')
+            invoice_balance = max(Decimal('0.00'), admission.invoice.balance_amount)
+        else:
+            invoice_total = total_bed_charges
+            invoice_paid = deposit_paid
+            invoice_balance = max(Decimal('0.00'), total_bed_charges - deposit_paid)
+
+        # Previous unpaid / partially paid invoices for this patient (excluding current admission invoice)
+        prev_qs = Invoice.objects.filter(
+            patient=admission.patient,
+            balance_amount__gt=Decimal('0.00'),
+        ).exclude(
+            status__in=[InvoiceStatus.CANCELLED, InvoiceStatus.DRAFT]
+        )
+        if admission.invoice_id:
+            prev_qs = prev_qs.exclude(id=admission.invoice_id)
+
+        previous_pending_bills = []
+        previous_pending_due = Decimal('0.00')
+        for pinv in prev_qs.order_by('-invoice_date')[:20]:
+            bal = pinv.balance_amount or Decimal('0.00')
+            previous_pending_due += bal
+            previous_pending_bills.append({
+                'invoice_id': str(pinv.id),
+                'invoice_number': pinv.invoice_number,
+                'invoice_date': str(pinv.invoice_date),
+                'total_amount': str(pinv.total_amount),
+                'paid_amount': str(pinv.paid_amount),
+                'balance_amount': str(bal),
+                'status': pinv.status,
+            })
+
+        total_patient_due = invoice_balance + previous_pending_due
 
         return Response({
             'admission_number': admission.admission_number,
+            'patient_id': str(admission.patient_id),
             'patient_name': admission.patient.user_profile.full_name,
             'patient_mrn': admission.patient.medical_record_number,
             'bed_number': admission.bed.bed_number if admission.bed else '—',
@@ -917,11 +951,16 @@ class InpatientRunningBillView(views.APIView):
             'calculated_bed_charge': float(total_bed_charges),
             'admission_deposit_paid': str(deposit_paid),
             'advance_deposit': float(deposit_paid),
+            'invoice_id': str(admission.invoice_id) if admission.invoice_id else None,
             'invoice_number': admission.invoice.invoice_number if admission.invoice else None,
             'invoice_status': admission.invoice.status if admission.invoice else 'PENDING',
             'invoice_total': str(invoice_total),
+            'invoice_paid': str(invoice_paid),
             'net_balance_due': str(invoice_balance),
             'estimated_balance_due': float(invoice_balance),
+            'previous_pending_bills': previous_pending_bills,
+            'previous_pending_due': str(previous_pending_due),
+            'total_patient_due': str(total_patient_due),
             'items': invoice_items,
             'posted_charges': posted_charges,
         })
